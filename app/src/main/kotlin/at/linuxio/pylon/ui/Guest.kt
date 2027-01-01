@@ -5,10 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import at.linuxio.pylon.api.Api
@@ -26,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
 
 fun Shell.openGuest(guest: Guest) = go("guest/${guest.type}/${guest.vmid}") { GuestPage(guest) }
 
-private class Now(val guest: Guest, val status: JsonObject, val config: JsonObject, val addresses: List<String>, val history: List<JsonObject>, val ha: JsonObject?)
+private class Now(val guest: Guest, val status: JsonObject, val config: JsonObject, val addresses: List<String>, val ha: JsonObject?)
 
 /** A guest moves between nodes; it is looked for where it is now. */
 private fun find(api: Api, guest: Guest): Guest = api.get("cluster/resources", "type" to "vm").list
@@ -38,21 +34,39 @@ private fun addresses(api: Api, guest: Guest): List<String> = runCatching {
     found.filter { it != "127.0.0.1" && it != "::1" && !it.startsWith("fe80") }.distinct()
 }.getOrDefault(emptyList())
 
-private val times = listOf("hour", "day", "week", "month", "year")
+/** Whether the machine is said to have the guest agent in it. */
+private fun agent(config: JsonObject) = config.str("agent").let { it.startsWith("1") || "enabled=1" in it }
+
+/** What the guest agent tells about the system in the machine. */
+private fun Shell.inside(guest: Guest) = list(
+    "Inside ${guest.label}", "inside/${guest.vmid}", "The guest agent says nothing. Is qemu-guest-agent installed and running in the machine?",
+    bulk = listOf(
+        Act("Free unused blocks (fstrim)", Icons.Disk, "Gives space that was deleted in the machine back to the storage") { act("Trimming ${guest.label}") { it.post("${guest.path}/agent/fstrim"); null } },
+    ),
+) { api ->
+    fun ask(what: String) = runCatching { api.get("${guest.path}/agent/$what").obj["result"] }.getOrNull()
+    val os = ask("get-osinfo").obj
+    val host = ask("get-host-name").obj
+    listOfNotNull(
+        os.opt("pretty-name")?.let { Item(it, words(os.opt("kernel-release")?.let { k -> "kernel $k" }, os.opt("machine")), Icons.Info, group = "System") },
+        host.opt("host-name")?.let { Item(it, "Its name for itself", Icons.Monitor, group = "System") },
+    ) + ask("get-fsinfo").list.filter { it.long("total-bytes") > 0 }.map {
+        val used = it.long("used-bytes")
+        val total = it.long("total-bytes")
+        Item(it.str("mountpoint"), words(it.opt("type"), usage(used, total)), Icons.Disk, share = share(used, total), group = "File systems")
+    } + ask("get-users").list.map { Item(it.str("user"), "since ${moment(it.long("login-time"))}", Icons.Users, group = "Signed in") }
+}
 
 @Composable
 fun GuestPage(was: Guest) {
     val shell = shell
-    var frame by rememberSaveable { mutableStateOf(0) }
-    val loaded = load("guest/${was.vmid}/$frame", every = 4000) { api ->
+    val loaded = load("guest/${was.vmid}", every = 4000) { api ->
         val guest = find(api, was)
         val status = api.get("${guest.path}/status/current").obj
         val config = api.get("${guest.path}/config").obj
         val running = status.str("status") == "running"
-        val agent = !guest.vm || config.str("agent").let { it.startsWith("1") || "enabled=1" in it }
         Now(
-            guest, status, config, if (running && agent) addresses(api, guest) else emptyList(),
-            runCatching { api.get("${guest.path}/rrddata", "timeframe" to times[frame], "cf" to "AVERAGE").list }.getOrDefault(emptyList()),
+            guest, status, config, if (running && (!guest.vm || agent(config))) addresses(api, guest) else emptyList(),
             status.child("ha").takeIf { it.bool("managed") },
         )
     }
@@ -106,6 +120,7 @@ fun GuestPage(was: Guest) {
                 NavRow("Options", words(g.config.opt("ostype"), if (g.config.bool("onboot")) "starts with the node" else null), Icons.Gear) { shell.options(guest) }
                 if (!template) NavRow("Snapshots", "Moments to return to", Icons.Camera2) { shell.snapshots(guest) }
                 NavRow("Backups", "Back up now and restore", Icons.Backup) { shell.backups(guest) }
+                if (guest.vm && agent(g.config) && running) NavRow("Inside", "System, file systems and who is signed in", Icons.Info) { shell.inside(guest) }
                 NavRow("Firewall", "Rules of this guest", Icons.Shield) { shell.firewall("${guest.path}/firewall", "Firewall of ${guest.label}") }
                 NavRow("Task history", "What was done with it", Icons.List) {
                     shell.list("Tasks of ${guest.label}", "tasks/${guest.vmid}", "Nothing was done with it yet.") { api ->
@@ -114,16 +129,7 @@ fun GuestPage(was: Guest) {
                 }
             }
         }
-        if (!template) item {
-            val when_ = g.history.map { if (frame < 2) clock(it.long("time")) else moment(it.long("time")) }
-            Card(Modifier.padding(horizontal = Sizes.edge), title = "History", spacing = 18.dp) {
-                Segments(listOf("Hour", "Day", "Week", "Month", "Year"), frame) { frame = it }
-                Chart("Processor", when_, listOf(Series("Used", g.history.map { it.num("cpu")?.times(100) })), most = null) { percent(it / 100) }
-                Chart("Memory", when_, listOf(Series("Used", g.history.map { it.num("mem") }))) { size(it.toLong()) }
-                Chart("Network", when_, listOf(Series("In", g.history.map { it.num("netin") }), Series("Out", g.history.map { it.num("netout") }))) { "${size(it.toLong())}/s" }
-                Chart("Disk", when_, listOf(Series("Read", g.history.map { it.num("diskread") }), Series("Write", g.history.map { it.num("diskwrite") }))) { "${size(it.toLong())}/s" }
-            }
-        }
+        if (!template) item { History(guestSource(guest), guestGraphs(guest)) }
     }
 }
 

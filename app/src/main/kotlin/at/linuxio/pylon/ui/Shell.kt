@@ -27,17 +27,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab(val title: String) { OVERVIEW("Overview"), GUESTS("Guests"), NODES("Nodes"), STORES("Datastores"), TASKS("Tasks") }
+enum class Tab(val title: String) { DASHBOARD("Dashboard"), OVERVIEW("Overview"), GUESTS("Guests"), NODES("Nodes"), STORES("Datastores"), JOBS("Jobs"), TASKS("Tasks") }
 
 /** One page: [key] says which it is, [content] shows it. */
 class Page(val key: String, val tab: Tab? = null, val content: @Composable () -> Unit)
 
 class Spot(val key: String, val page: Page, val depth: Int)
 
-class Nav {
+/** [root] is the page that leads out of the app: all servers, or the overview of the only one. */
+class Nav(val root: () -> Tab = { Tab.OVERVIEW }) {
     private var count = 0
     private val tabs = Tab.entries.associateWith { tab -> Spot(tab.name, Page(tab.name, tab) { TabContent(tab) }, 0) }
-    val spots = mutableStateListOf(tabs.getValue(Tab.OVERVIEW))
+    val spots = mutableStateListOf(tabs.getValue(root()))
     val top get() = spots.last()
     val depth get() = spots.size
 
@@ -52,7 +53,7 @@ class Nav {
 
     fun back() {
         if (spots.size > 1) spots.removeAt(spots.lastIndex)
-        else if (top.page.tab != Tab.OVERVIEW) choose(Tab.OVERVIEW)
+        else if (top.page.tab != root()) choose(if (top.page.tab == Tab.OVERVIEW) root() else Tab.OVERVIEW)
     }
 
     /** Closes this one page, if it is still the one on top. */
@@ -78,7 +79,7 @@ class Menu(val title: String, val acts: List<Act>, val chosen: Int = -1)
 
 /** What the whole app shares while it is on the screen. */
 class Shell(val app: App) {
-    val nav = Nav()
+    val nav = Nav { if (app.store.shown.servers.size > 1) Tab.DASHBOARD else Tab.OVERVIEW }
     var toast by mutableStateOf<Toast?>(null)
     var question by mutableStateOf<Question?>(null)
     var menu by mutableStateOf<Menu?>(null)
@@ -88,7 +89,7 @@ class Shell(val app: App) {
     /** What pages showed last, so that going back shows it at once. */
     val cache = ConcurrentHashMap<String, Any>()
 
-    val server: Server? get() = app.store.settings.value.server
+    val server: Server? get() = app.store.shown.server
     /** The server the pages are about. */
     val api: Api get() = app.hub.api(server!!.id)
     val backup: Boolean get() = server?.product == Product.BACKUP
@@ -105,6 +106,9 @@ class Shell(val app: App) {
     }
 
     fun switchTo(id: String) {
+        // what is asked or offered now is about the server that is left
+        question = null
+        menu = null
         app.store.change { it.copy(current = id) }
         nav.choose(Tab.OVERVIEW)
         refresh()
@@ -141,7 +145,11 @@ class Shell(val app: App) {
 
     private suspend fun watch(doing: String, server: Server, upid: String) {
         val node = if (server.product == Product.BACKUP) "localhost" else upid.split(':').getOrElse(1) { "" }
-        val log = { go("task/$upid") { TaskPage(node, upid) } }
+        // somebody may have gone to another server by then
+        val log = {
+            if (this.server?.id != server.id) switchTo(server.id)
+            go("task/$upid") { TaskPage(node, upid) }
+        }
         say("$doing…", "Log", log)
         var wait = 700L
         var failures = 0

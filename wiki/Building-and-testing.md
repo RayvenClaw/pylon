@@ -1,0 +1,34 @@
+Nothing but docker is needed. The first run builds the toolchain image and downloads the dependencies.
+
+```sh
+git clone https://github.com/RayvenClaw/pylon.git
+cd pylon
+sh scripts/check.sh
+```
+
+| Command | What it does |
+|---|---|
+| `sh scripts/check.sh` | Lint and all tests that need no server. It must pass before a commit |
+| `sh scripts/gradle.sh …` | Anything else of Gradle in the toolchain image |
+| `sh scripts/new-signing-key.sh ~/pylon-key` | Makes a signing key, once. Keep a copy of it |
+| `KEY=~/pylon-key sh scripts/build-apk.sh 1.2.0` | The signed APK |
+
+A build signed with your own key cannot be installed over a release, because Android wants the same key. Remove the release first.
+
+## Tests against real servers
+
+`scripts/lab` sets up two throwaway Proxmox VE nodes as a cluster, and a Backup Server, in QEMU. It needs about 10 GB of disk and 6 GB of memory, and is slow without KVM.
+
+```sh
+sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh
+PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest -Pscreenshots=/src/app/build/shots
+sh scripts/lab/lab.sh down
+```
+
+| Test | What it does |
+|---|---|
+| `TourTest` | Opens every page and takes its picture. Nothing may be refused |
+| `ActionsTest`, `MoreActionsTest` | Do things through the app's own menus and forms, then ask the server whether they happened |
+| `SwitchTest` | Changes between servers of both kinds |
+
+They run on the computer, with Robolectric. **Never point a test at a server that is in use:** they create and delete guests, users and storages.

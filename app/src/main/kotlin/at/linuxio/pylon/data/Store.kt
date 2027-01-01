@@ -3,6 +3,9 @@ package at.linuxio.pylon.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import at.linuxio.pylon.api.Address
 import at.linuxio.pylon.api.Product
 import java.security.KeyStore
@@ -53,6 +56,8 @@ data class Settings(
     val lock: Boolean = false,
     /** Look every quarter of an hour whether something failed. */
     val watch: Boolean = false,
+    /** How many percent of a storage are too many; over 100 is never. */
+    val full: Int = 90,
 ) {
     val server: Server? get() = servers.firstOrNull { it.id == current } ?: servers.firstOrNull()
 }
@@ -102,6 +107,12 @@ class Store(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val now = MutableStateFlow(read())
     val settings: StateFlow<Settings> get() = now
+    /**
+     * The same for pages to read: whoever does is drawn anew in the very picture in which it has changed. Read from
+     * [settings], a page would go on for a while with what it was made for, and ask one server for what another has.
+     */
+    var shown by mutableStateOf(now.value)
+        private set
 
     private fun read() = preferences.getString("settings", null)
         ?.let { runCatching { json.decodeFromString<Settings>(it) }.getOrNull() } ?: Settings()
@@ -112,6 +123,7 @@ class Store(context: Context) {
         if (next == now.value) return
         preferences.edit().putString("settings", json.encodeToString(Settings.serializer(), next)).apply()
         now.value = next
+        shown = next
     }
 
     fun change(id: String, how: (Server) -> Server) = change { s -> s.copy(servers = s.servers.map { if (it.id == id) how(it) else it }) }

@@ -5,10 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import at.linuxio.pylon.api.Api
@@ -58,20 +54,10 @@ fun Nodes() {
     }
 }
 
-private class NodeNow(val status: JsonObject, val history: List<JsonObject>)
-
-private val times = listOf("hour", "day", "week", "month", "year")
-
 @Composable
 fun NodePage(node: String) {
     val shell = shell
-    var frame by rememberSaveable { mutableStateOf(0) }
-    val loaded = load("node/$node/$frame", every = 5000) { api ->
-        NodeNow(
-            api.get("nodes/$node/status").obj,
-            runCatching { api.get("nodes/$node/rrddata", "timeframe" to times[frame], "cf" to "AVERAGE").list }.getOrDefault(emptyList()),
-        )
-    }
+    val loaded = load("node/$node", every = 5000) { api -> api.get("nodes/$node/status").obj }
     Screen(
         node, loaded,
         bottom = { _ ->
@@ -84,8 +70,7 @@ fun NodePage(node: String) {
                 ),
             )
         },
-    ) { now ->
-        val s = now.status
+    ) { s ->
         item {
             Card(Modifier.padding(horizontal = Sizes.edge)) {
                 val cpu = s.num("cpu") ?: 0.0
@@ -118,15 +103,7 @@ fun NodePage(node: String) {
                 NavRow("System", "Certificates, DNS, time, subscription", Icons.Info) { shell.system(node) }
             }
         }
-        item {
-            val when_ = now.history.map { if (frame < 2) clock(it.long("time")) else moment(it.long("time")) }
-            Card(Modifier.padding(horizontal = Sizes.edge), title = "History", spacing = 18.dp) {
-                Segments(listOf("Hour", "Day", "Week", "Month", "Year"), frame) { frame = it }
-                Chart("Processor", when_, listOf(Series("Used", now.history.map { it.num("cpu")?.times(100) }), Series("Waiting for disks", now.history.map { it.num("iowait")?.times(100) }))) { percent(it / 100) }
-                Chart("Memory", when_, listOf(Series("Used", now.history.map { it.num("memused") }))) { size(it.toLong()) }
-                Chart("Network", when_, listOf(Series("In", now.history.map { it.num("netin") }), Series("Out", now.history.map { it.num("netout") }))) { "${size(it.toLong())}/s" }
-            }
-        }
+        item { History(nodeSource(node), nodeGraphs) }
     }
 }
 

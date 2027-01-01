@@ -119,6 +119,8 @@ fun Overview() {
                 Meter("Storage", usage(used, room), share(used, room))
             }
         }
+        item { shell.server?.let { server -> Busiest(cluster.guests.filter { it.str("status") == "running" }.map { server to it }) } }
+        if (cluster.nodes.size > offline.size) item { History(clusterSource((cluster.nodes - offline.toSet()).map { it.str("node") }), clusterGraphs) }
         if (cluster.running.isNotEmpty()) {
             item { Section("Running now") }
             items(cluster.running.take(5).map { shell.taskItem(it) })

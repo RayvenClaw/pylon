@@ -1,0 +1,35 @@
+# Dependabot proposes all dependency updates in one pull request, once a week, major versions
+# included. Security updates do not wait for the week or the cooldown, and may come on their own.
+#
+# The workflows run on a release tag or by hand only, so nothing tests that pull request by itself:
+# run scripts/check.sh before merging it.
+#
+# Left out: the JDK. Its version in docker/Dockerfile, scripts/new-signing-key.sh and both
+# build.gradle.kts belongs together, so it is raised by hand. The Android SDK in docker/Dockerfile
+# is by hand too: Dependabot does not read it.
+version: 2
+
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:17"
+      timezone: Etc/UTC
+
+# Each entry belongs to the group and takes its schedule. The cooldown is there because a hijacked
+# release is usually found and pulled within days.
+updates:
+  - package-ecosystem: gradle # gradle/libs.versions.toml, and Gradle itself
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    cooldown:
+      default-days: 7

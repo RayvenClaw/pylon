@@ -38,8 +38,9 @@ private val kinds = mapOf(
     "startall" to "Start all", "stopall" to "Stop all", "migrateall" to "Migrate all", "srvstart" to "Start service", "srvstop" to "Stop service",
     "srvrestart" to "Restart service", "srvreload" to "Reload service", "imgcopy" to "Copy image", "imgdel" to "Delete volume",
     "download" to "Download", "imgupload" to "Upload", "auth-realm-sync" to "Sync realm", "garbage_collection" to "Garbage collection",
-    "verify" to "Verify", "verificationjob" to "Verify job", "prune" to "Prune", "prunejob" to "Prune job", "syncjob" to "Sync job",
+    "verify" to "Verify", "verify_snapshot" to "Verify", "verify_group" to "Verify", "verificationjob" to "Verify job", "prune" to "Prune", "prunejob" to "Prune job", "syncjob" to "Sync job",
     "backup" to "Backup received", "reader" to "Restore read", "hamigrate" to "HA migrate", "hastart" to "HA start", "hastop" to "HA stop",
+    "clusterjoin" to "Join the cluster", "clustercreate" to "Create the cluster",
 )
 
 val JsonObject.what: String

@@ -14,43 +14,108 @@ import android.content.Context
 import android.content.Intent
 import at.linuxio.pylon.api.Product
 import at.linuxio.pylon.api.bool
+import at.linuxio.pylon.api.child
 import at.linuxio.pylon.api.list
 import at.linuxio.pylon.api.long
+import at.linuxio.pylon.api.num
+import at.linuxio.pylon.api.obj
 import at.linuxio.pylon.api.str
 import at.linuxio.pylon.data.Server
 import at.linuxio.pylon.ui.failed
+import at.linuxio.pylon.ui.plural
 import at.linuxio.pylon.ui.what
+import kotlinx.serialization.json.JsonObject
 import kotlin.concurrent.thread
 
 /** How a server is, in two lines, and what is wrong with it. Each trouble has a key, so that it is told once. */
-class Health(val line: String, val troubles: Map<String, String>)
+class Health(
+    val line: String, val troubles: Map<String, String>, val reached: Boolean = true,
+    /** null if the server did not say. */
+    val sums: Sums? = null,
+    /** The guests that run, as /cluster/resources names them. */
+    val running: List<JsonObject> = emptyList(),
+    /** The nodes that answer. */
+    val online: List<String> = emptyList(),
+)
+
+/** What a server has of everything, and how much of it is taken. They can be added up. */
+class Sums(
+    val cores: Double = 0.0, val busy: Double = 0.0, val memory: Long = 0, val memoryUsed: Long = 0,
+    /** Where guests and files lie. What is on a Backup Server counts there. */
+    val storage: Long = 0, val storageUsed: Long = 0, val backup: Long = 0, val backupUsed: Long = 0,
+    val nodes: Int = 0, val nodesUp: Int = 0, val guests: Int = 0, val guestsUp: Int = 0, val stores: Int = 0,
+) {
+    operator fun plus(o: Sums) = Sums(
+        cores + o.cores, busy + o.busy, memory + o.memory, memoryUsed + o.memoryUsed, storage + o.storage, storageUsed + o.storageUsed,
+        backup + o.backup, backupUsed + o.backupUsed, nodes + o.nodes, nodesUp + o.nodesUp, guests + o.guests, guestsUp + o.guestsUp, stores + o.stores,
+    )
+}
+
+/** The storages there are: one that is shared is named by every node, and is one all the same. */
+fun storagesOf(resources: List<JsonObject>) =
+    resources.filter { it.str("type") == "storage" && it.str("status") == "available" }.distinctBy { if (it.bool("shared")) it.str("storage") else it.str("id") }
+
+fun sumsOf(nodes: List<JsonObject>, resources: List<JsonObject>): Sums {
+    val up = resources.filter { it.str("type") == "node" && it.str("status") == "online" }
+    val guests = resources.filter { (it.str("type") == "qemu" || it.str("type") == "lxc") && !it.bool("template") }
+    val stores = storagesOf(resources).filter { it.str("plugintype") != "pbs" }
+    return Sums(
+        cores = up.sumOf { it.num("maxcpu") ?: 0.0 }, busy = up.sumOf { (it.num("cpu") ?: 0.0) * (it.num("maxcpu") ?: 0.0) },
+        memory = up.sumOf { it.long("maxmem") }, memoryUsed = up.sumOf { it.long("mem") },
+        storage = stores.sumOf { it.long("maxdisk") }, storageUsed = stores.sumOf { it.long("disk") },
+        nodes = nodes.size, nodesUp = nodes.count { it.bool("online") }, guests = guests.size, guestsUp = guests.count { it.str("status") == "running" },
+    )
+}
+
+private fun over(used: Long, total: Long, full: Int) = total > 0 && used * 100 >= total * full
 
 fun health(app: App, server: Server): Health = try {
     val api = app.hub.api(server.id)
     val troubles = LinkedHashMap<String, String>()
     val since = System.currentTimeMillis() / 1000 - 24 * 3600
-    val line = if (server.product == Product.VE) {
+    if (server.product == Product.VE) {
         val status = api.get("cluster/status").list
         val resources = api.get("cluster/resources").list
         if (status.any { it.str("type") == "cluster" && !it.bool("quorate") }) troubles["quorum"] = "The cluster has no quorum"
         val nodes = status.filter { it.str("type") == "node" }
         nodes.filter { !it.bool("online") }.forEach { troubles["node/${it.str("name")}"] = "Node ${it.str("name")} is offline" }
         api.get("cluster/tasks").list.filter { it.long("starttime") >= since && it.failed }.forEach { troubles[it.str("upid")] = "${it.what} failed on ${it.str("node")}" }
-        val guests = resources.filter { (it.str("type") == "qemu" || it.str("type") == "lxc") && !it.bool("template") }
-        "${nodes.count { it.bool("online") }}/${nodes.size} nodes · ${guests.count { it.str("status") == "running" }}/${guests.size} guests running"
+        val full = app.store.settings.value.full
+        storagesOf(resources)
+            .filter { over(it.long("disk"), it.long("maxdisk"), full) }
+            .forEach { troubles["full/${if (it.bool("shared")) "" else it.str("node")}/${it.str("storage")}"] = "Storage ${it.str("storage")}${if (it.bool("shared")) "" else " on ${it.str("node")}"} is ${it.long("disk") * 100 / it.long("maxdisk")} % full" }
+        resources.filter { it.str("type") == "node" && over(it.long("disk"), it.long("maxdisk"), full) }
+            .forEach { troubles["root/${it.str("node")}"] = "The root file system of ${it.str("node")} is ${it.long("disk") * 100 / it.long("maxdisk")} % full" }
+        resources.filter { (it.str("type") == "qemu" || it.str("type") == "lxc") && it.str("hastate") == "error" }.forEach { troubles["ha/${it.long("vmid")}"] = "${it.str("name")} is in error under high availability" }
+        val sums = sumsOf(nodes, resources)
+        Health(
+            "${sums.nodesUp}/${sums.nodes} nodes · ${sums.guestsUp}/${sums.guests} guests running", troubles, sums = sums,
+            running = resources.filter { (it.str("type") == "qemu" || it.str("type") == "lxc") && it.str("status") == "running" },
+            online = nodes.filter { it.bool("online") }.map { it.str("name") },
+        )
     } else {
         api.get("nodes/localhost/tasks", "since" to since, "limit" to 500).list.filter { it.failed }.forEach { troubles[it.str("upid")] = "${it.what} failed" }
         val stores = api.get("status/datastore-usage").list
-        stores.filter { it.long("total") > 0 && it.long("used") * 10 >= it.long("total") * 9 }.forEach { troubles["full/${it.str("store")}"] = "${it.str("store")} is nearly full" }
-        "${stores.size} datastores"
+        stores.filter { over(it.long("used"), it.long("total"), app.store.settings.value.full) }.forEach { troubles["full/${it.str("store")}"] = "${it.str("store")} is ${it.long("used") * 100 / it.long("total")} % full" }
+        // who may see only the datastores is not told about the machine
+        val machine = runCatching { api.get("nodes/localhost/status").obj }.getOrNull()
+        val cores = machine?.child("cpuinfo")?.num("cpus") ?: 0.0
+        Health(
+            plural(stores.size, "datastore"), troubles,
+            sums = Sums(
+                cores = cores, busy = cores * (machine?.num("cpu") ?: 0.0), memory = machine?.child("memory")?.long("total") ?: 0, memoryUsed = machine?.child("memory")?.long("used") ?: 0,
+                backup = stores.sumOf { it.long("total") }, backupUsed = stores.sumOf { it.long("used") }, stores = stores.size,
+            ),
+        )
     }
-    Health(line, troubles)
 } catch (e: at.linuxio.pylon.api.CodeNeeded) {
     Health("Open Pylon to sign in", emptyMap())
 } catch (e: at.linuxio.pylon.api.SignInNeeded) {
     Health("Open Pylon to sign in", emptyMap())
+} catch (e: at.linuxio.pylon.api.UnknownCertificate) {
+    Health("Its certificate is not known", emptyMap(), reached = false)
 } catch (e: Exception) {
-    Health("Not reachable", emptyMap())
+    Health("Not reachable", emptyMap(), reached = false)
 }
 
 /** Looks at the servers now and then, for the notifications and the widget. */
@@ -74,7 +139,7 @@ class Watch : JobService() {
             val fresh = health.troubles.filterKeys { it !in known }
             if (settings.watch && fresh.isNotEmpty()) tell(server, fresh.values.toList())
             // an unreachable server says nothing about what was told before
-            if (health.line != "Not reachable") seen.edit().putStringSet(server.id, health.troubles.keys.toSet()).apply()
+            if (health.reached) seen.edit().putStringSet(server.id, health.troubles.keys.toSet()).apply()
             server.name to health
         }
         Status.show(app, lines)

@@ -112,5 +112,7 @@ object Icons {
     val Info by icon("info", "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0z", "M12 11v5M12 8h.01")
     val Download by icon("download", "M12 4v11M7 10l5 5 5-5M4 20h16")
     val Upload by icon("upload", "M12 16V5M7 10l5-5 5 5M4 20h16")
+    val Layers by icon("layers", "M12 3.500l8 4.250-8 4.250-8-4.250z", "M4 12l8 4.250L20 12", "M4 16.250l8 4.250 8-4.250")
+    val Enlarge by icon("enlarge", "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7")
     val Keyboard by icon("keyboard", "M4 6.500h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z", "M7 10h.01M10.500 10h.01M13.500 10h.01M17 10h.01M8 14h8")
 }
