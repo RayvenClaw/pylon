@@ -1,8 +1,28 @@
-Tap **Add a server**. Choose *Proxmox VE*, *Backup Server* or *Unraid*, and enter the address. Without a port, 8006, 8007 or 443 is used. Of a cluster, any one node is enough.
+1. Tap **Add a server**. Later you find it in the list under the title, in the settings, and behind the plus in the middle.
+2. Choose *Proxmox VE*, *Backup Server* or *Unraid*.
+3. Enter the [address](#the-address) and, if you like, a name.
+4. Enter how to [sign in](#signing-in-to-proxmox), and tap **Connect**.
+5. Compare the [certificate](#the-certificate) if the app asks.
+
+Nothing is kept before the server has answered and accepted the sign-in.
+
+## The address
+
+A name or an IP address is enough, such as `pve.lan` or `192.168.1.10`. IPv6 works too. Without a port, the usual one is taken:
+
+| Server | Port |
+|---|---|
+| Proxmox VE | 8006 |
+| Backup Server | 8007 |
+| Unraid | 443 |
+
+For another port add it, as in `pve.lan:8443`. The connection is always HTTPS, and a path behind the address is ignored, so a reverse proxy has to offer the server under a name or port of its own.
+
+**Of a cluster**, any one node is enough. The app learns the others from it, with their certificates. If the one you entered does not answer, it turns to them. Do not add each node by itself, or their guests are counted several times on the dashboard.
 
 ## The certificate
 
-Proxmox and Unraid sign their own certificate unless you gave them another. The app then shows its SHA-256 fingerprint. Compare it with the one in the web interface (*System, Certificates* of that node), or on the server itself:
+Proxmox and Unraid sign their own certificate unless you gave them another. The app then shows its SHA-256 fingerprint. Compare it with the one in the web interface of Proxmox (*System, Certificates* of that node), or on the server itself:
 
 ```sh
 openssl x509 -in /etc/pve/local/pve-ssl.pem -noout -fingerprint -sha256      # Proxmox VE
@@ -10,31 +30,26 @@ proxmox-backup-manager cert info | grep Fingerprint                          # B
 openssl x509 -in /boot/config/ssl/certs/*_unraid_bundle.pem -noout -fingerprint -sha256   # Unraid
 ```
 
-Tap **It matches** only if it does. From then on, only this certificate is accepted for this server. If it changes, the app asks again.
+If you uploaded a certificate of your own to a Proxmox VE node, it is in `/etc/pve/local/pveproxy-ssl.pem`.
+
+Tap **It matches** only if it does. From then on, this certificate is accepted for this server. If it changes, the app asks again. A certificate that the phone trusts anyway, such as one of Let's Encrypt, is not asked about.
 
 ## Signing in to Proxmox
 
-**With a password:** the user needs its realm, such as `root@pam` or `jane@pve`. If a second factor is set up, the app asks for the code of your authenticator, or for a recovery key. Security keys (WebAuthn) are not supported. *Remember the password* can be turned off; you are then asked for it.
+**With a password:** the user needs its realm, such as `root@pam` or `jane@pve`. Without one, `@pam` is added. If a second factor is set up, the app asks for the code of your authenticator, or for a recovery key. Security keys (WebAuthn) are not supported. *Remember the password* can be turned off; you are then asked for it.
 
-**With an API token:** create one in the web interface (*Datacenter, Permissions, API Tokens*) or in the app under *Users*. Enter its id, like `root@pam!phone`, and the secret. A token:
+**With an API token:** enter its id, like `root@pam!phone`, and the secret. A token needs no second factor, so it is the better choice for [alerts](Alerts-and-widget), but it cannot open the shell of a node. [Rights and tokens](Rights-and-tokens) shows how to make one that can only look.
 
-* can be taken away without changing your password,
-* has only the rights you give it, if *Privilege Separation* is on. Then it has none until you add a permission,
-* cannot open the shell of a node, because Proxmox does not allow that,
-* needs no second factor, so it is the better choice for [alerts](Alerts-and-widget).
+If you are not sure which: a password for the server you work on, a token for one you only watch.
 
 ## Unraid
 
 Two things have to be set in its web interface, under *Settings, Management Access*:
 
 1. **Use SSL/TLS** is *Yes* or *Strict*. With *No* there is only plain HTTP, and the app does not send a key over that. With *Yes*, enter the address, such as `tower.local`, and compare the certificate. With *Strict*, enter the long address ending in `myunraid.net` that the browser shows. If the HTTPS port is not 443, add it to the address.
-2. **API Keys** has a key for the app. The role *Viewer* can only look, *Admin* can do everything the app offers. You can also choose single permissions; the app then shows what the key may see.
+2. **API Keys** has a key for the app. Paste it into the app. See [The API key](Unraid#the-api-key).
 
-Paste the key into the app. It can be deleted there at any time without changing a password.
-
-## Rights
-
-What the user may not do, the app cannot do either. To only look, the role `PVEAuditor` on `/` is enough for Proxmox VE, `Audit` for the Backup Server, and the role *Viewer* for Unraid.
+Unraid needs a version of Pylon newer than 0.4.0.
 
 ## Several servers
 
@@ -42,6 +57,8 @@ Tap the name at the top of a main page to change to another one, to add one, or 
 
 The first in that list is the one you want most often: open a server in the settings, and choose *Put it first in the list*.
 
-Of a cluster the app remembers the other nodes. If the one you entered does not answer, it turns to them.
+## Changing or removing one
 
-Next: [Dashboard, overview and graphs](Overview-and-graphs)
+*Settings*, and tap the server. Leave the password, secret or key empty to keep the one that is stored. *Remove from this phone* deletes only what the app knows about it; nothing changes on the server.
+
+Next: [Finding your way](Finding-your-way)
