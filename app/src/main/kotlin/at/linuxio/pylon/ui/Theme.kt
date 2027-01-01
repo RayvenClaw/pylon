@@ -75,6 +75,11 @@ class Look(val dark: Boolean, val hue: Int) {
     val onAccent = if (dark) own.onDark else Color.White
     val accentSoft = if (dark) own.softDark else own.softLight
     val accentText = if (dark) own.softLight else own.textLight
+    /**
+     * The second line of a chart. It can be told from the accent by everybody, the colour-blind included: blue beside
+     * green, pink, brick and gold, orange beside all others.
+     */
+    val second = if (own.name in setOf("Green", "Pink", "Brick", "Gold")) { if (dark) Color(0xff3f8be0) else Color(0xff2f7fd1) } else Color(0xffd9702b)
     /** The one card of a page that stands out. What is on it is white. */
     val header = if (dark) own.softDark else own.strongLight
     val ok = if (dark) Color(0xff6fcf8f) else Color(0xff1f6b3a)

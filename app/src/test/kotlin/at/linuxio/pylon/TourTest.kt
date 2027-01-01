@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import at.linuxio.pylon.api.ConsoleTarget
+import at.linuxio.pylon.api.str
 import at.linuxio.pylon.ui.*
 import android.os.Looper
 import java.time.Duration
@@ -51,6 +52,7 @@ class TourTest : Live() {
         start()
         add(8106, "Lab", false)
         look("v01-overview")
+        reach("Enlarge Processor"); look("v01-overview-charts")
         rule.tap("Guests"); look("v02-guests")
         rule.tap("Nodes"); look("v03-nodes")
         rule.tap("Tasks"); look("v04-tasks")
@@ -110,7 +112,25 @@ class TourTest : Live() {
         page("v41-backup-now") { backupNow("pve1", 200, "web01") }
         page("v42-ha-add") { addToHa("ct:200") }
 
+        page("v60-node-live") { openNode("pve1") }
+        reach("Enlarge Processor"); rule.picture("v60-node-charts"); rule.onNodeWithContentDescription("Enlarge Processor").performClick(); look("v61-graph")
+        rule.tap("Peaks"); look("v61-peaks")
+        rule.tap("Live"); rule.loaded(); repeat(4) { Thread.sleep(1100); repeat(11) { idle() } }; look("v62-live")
+        check(!rule.shows("Measuring") && !rule.shows("Nothing was measured")) { "nothing is measured live" }
+        page("v63-storage-history") { spaceHistory("local", storageSource("pve1", "local"), storageGraphs) }
+        page("v64-cloud-init") { cloudInit(vm) }
+        page("v65-storage") { storages() }
+        rule.tap("Add a storage"); look("v65-new-storage")
+        for (name in listOf("Security groups", "IP sets", "Aliases", "Insert a security group")) {
+            page("v66-firewall") { firewall("cluster/firewall", "Datacenter firewall") }
+            from("More", name, "v66-$name")
+        }
+
         // and one thing that is done, from the form to the end of its task
+        if (rows("${vm.path}/snapshot").any { it.str("name") == "fromtest" }) {
+            api().delete("${vm.path}/snapshot/fromtest", "force" to 1)
+            rule.waitUntil(120_000) { rows("${vm.path}/snapshot").none { it.str("name") == "fromtest" } }
+        }
         page("v50-snapshot-form") { takeSnapshot(vm) }
         rule.onNode(hasSetTextAction() and hasContentDescription("Name")).performTextReplacement("fromtest")
         rule.tap("Take snapshot")
@@ -127,18 +147,21 @@ class TourTest : Live() {
         start()
         add(8207, "Vault", true)
         look("b01-overview")
+        reach("Enlarge Processor"); look("b01-charts")
         rule.onAllNodes(hasText("Datastores")).onLast().performClick(); look("b02-datastores")
+        rule.tap("Jobs"); look("b03-jobs")
         rule.tap("Tasks"); look("b03-tasks")
-        rule.tap("Overview"); rule.loaded()
-        rule.onAllNodes(hasText("backups", substring = true)).onLast().performScrollTo().performClick()
+        rule.tap("Datastores"); rule.loaded()
+        rule.onAllNodes(hasText("backups", substring = true)).onLast().performClick()
         look("b04-datastore")
         from("More", "Garbage collection state", "b05-gc")
+        from("More", "History", "b05-history")
         from("More", "Prune", "b06-prune-all")
         rule.tap("ct/200"); look("b07-snapshots")
-        for ((i, place) in listOf("Updates", "Services", "Disks", "System log", "Prune jobs", "Verify jobs", "Sync jobs").withIndex()) {
+        for ((i, place) in listOf("Updates", "Services", "Disks", "System log", "Remotes").withIndex()) {
             rule.runOnIdle { shell.nav.choose(Tab.OVERVIEW) }
             rule.loaded()
-            rule.onNodeWithContentDescription(place).performScrollTo().performClick()
+            reach(place).performClick()
             look("b1$i-$place")
         }
         for (kind in listOf("prune", "verify", "sync")) page("b2-new-$kind") { editJob(kind, null) }

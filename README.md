@@ -1,11 +1,13 @@
 # Pylon
 
-A free Android app to manage Proxmox VE, its clusters, and Proxmox Backup Server. No account, no ads, no tracking.
-It talks to your servers and to nothing else. GPL-3.0-only.
+A free Android app to manage Proxmox VE, its clusters, and Proxmox Backup Server: one dashboard for all of them, graphs, guests,
+consoles, backups and alerts. No account, no ads, no tracking. It talks to your servers and to nothing else. GPL-3.0-only.
 
 | | | | |
 |---|---|---|---|
-| ![Overview](docs/overview.png) | ![A guest](docs/guest.png) | ![Nodes](docs/nodes.png) | ![Console](docs/console.png) |
+| ![Dashboard](docs/dashboard.png) | ![A guest](docs/guest.png) | ![Charts](docs/graphs.png) | ![Console](docs/console.png) |
+
+**How to use it** is in the [wiki](https://github.com/RayvenClaw/pylon/wiki): adding a server, guests, consoles, backups, alerts, and what to do if something does not work.
 
 Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademark.
 
@@ -13,44 +15,44 @@ Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademar
 
 **Proxmox VE, one node or a cluster**
 
-- Overview of the load, what runs, and what failed. Guests with search and filters, and actions on many at once.
+- Overview of the load, the busiest guests, what runs, and what failed. Guests with search and filters, and actions on many at once.
+- Charts of nodes, guests, storages and the whole cluster, from live to a year, with limits, peaks, and when a storage will be full.
 - Virtual machines and containers: start, shut down, stop, reboot, pause, hibernate, reset. Create, clone, migrate,
-  turn into a template, delete. Hardware, options, disks, network cards. Charts.
+  turn into a template, delete. Hardware, options, disks, network cards, cloud-init, what the guest agent knows.
 - Consoles inside the app: the screen of a machine (VNC) and terminals of containers, serial ports and nodes.
-- Snapshots, backups, restore, backup jobs.
+- Snapshots, backups, restore, backup jobs, and which guests no job backs up.
 - Nodes: updates, services, disks with SMART, ZFS and LVM, network bridges, firewall, system log, wake-on-LAN.
-- Storage: content, upload, download from a URL, container templates.
-- High availability, replication, firewall, users, API tokens, permissions, pools, cluster log, Ceph status.
+- Storage: add one (folder, NFS, SMB, Backup Server, LVM thin, ZFS), content, upload, download from a URL, container templates.
+- High availability, replication, users, API tokens, permissions, pools, cluster log, Ceph status. Firewall with security groups,
+  IP sets and aliases.
 
 **Proxmox Backup Server**
 
-- Datastores, namespaces, backup groups and snapshots: verify, protect, comment, delete.
-- Prune, garbage collection, and prune, verify and sync jobs.
+- Datastores, namespaces, backup groups and snapshots: verify, protect, comment, delete. Charts of space and transfer.
+- Prune, garbage collection, prune, verify and sync jobs, and the remotes they copy from.
 
 **On the phone**
 
+- A dashboard of all servers together: cores, memory, storage and backup space, what is used and what is free, what is wrong.
 - Several servers. In a cluster the app turns to another node if the one you entered does not answer.
 - Sign in with a password (with TOTP or a recovery key) or an API token.
 - A server's own certificate is accepted only after you have compared its fingerprint, and then only that one.
 - Passwords and tokens are encrypted with a key of the phone's keystore. App lock with fingerprint or PIN.
-- A widget, and notifications when a node, a guest or a task has trouble (looked at every 15 minutes).
+- A widget, and notifications when a node, a guest or a task has trouble or a storage fills up (looked at every 15 minutes).
 - Android 10 or newer. Light and dark.
 
 Not in it: Proxmox Mail Gateway, security keys (WebAuthn) as second factor, and setting up a cluster, Ceph, SDN or
-sync remotes; the web interface does those.
+datastores; the web interface does those.
 
-## How far it is tested
+## Tests
 
-Against Proxmox VE 9.3 (two nodes in a cluster) and a Proxmox Backup Server, all of them throwaway machines on one
-computer: every page is opened and most actions are done through the app's own forms
-(`app/src/test/kotlin/at/linuxio/pylon/TourTest.kt`, `ActionsTest.kt`). These run on the computer with Robolectric.
+The automatic tests run against Proxmox VE 9.3 (two nodes in a cluster) and a Proxmox Backup Server, all of them throwaway
+machines: every page is opened, and most actions are done through the app's own forms
+(`TourTest`, `ActionsTest`, `MoreActionsTest` and `SwitchTest` in `app/src/test`).
 
-The signed APK was also tried in an Android 14 emulator: adding a server and comparing its certificate, the overview,
-guests, the screen of a machine, and typing into a container's terminal.
-
-**Not yet tried on a real phone.** Not tried anywhere: gestures and typing on the screen of a virtual machine, the app
-lock, the widget and the notifications. Not tried because the test machines cannot: ZFS, replication, Ceph, real disks
-with SMART, passing hardware through, and a node failing over under high availability.
+**They do not cover:** gestures and typing on the screen of a virtual machine, the app lock, the widget and the
+notifications on a phone; and what the test machines cannot do: ZFS, replication, Ceph, real disks with SMART, NFS, SMB and LVM storages, the
+guest agent, passing hardware through, and a node failing over under high availability.
 
 Take care with it the first time, as with any tool that can delete your machines.
 
@@ -59,14 +61,14 @@ Take care with it the first time, as with any tool that can delete your machines
 Android 10 or newer. Get `pylon-v….apk` from the [releases](https://github.com/RayvenClaw/pylon/releases/latest), copy it
 to the phone and open it.
 
-## Building
+## Developing
 
-Only Docker is needed.
+Nothing but docker is needed; the first run builds the toolchain image and downloads the dependencies.
 
 ```sh
-sh scripts/check.sh                                    # tests and lint
-sh scripts/new-signing-key.sh ~/pylon-key              # once
-KEY=~/pylon-key sh scripts/build-apk.sh 0.1.0          # pylon-v0.1.0.apk
+sh scripts/check.sh                                    # lint and tests
+sh scripts/new-signing-key.sh ~/pylon-key              # once; keep a copy of it
+KEY=~/pylon-key sh scripts/build-apk.sh 1.2.0          # the signed APK
 ```
 
 For the tests against real servers, `scripts/lab` sets them up in QEMU (about 10 GB of disk; slow without KVM):
@@ -77,11 +79,32 @@ PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest
 sh scripts/lab/lab.sh down
 ```
 
-## Releasing
+### Releasing
 
-A `v*` tag builds, signs and attaches the APK (`.github/workflows/apk.yaml`). It needs the repository secrets
-`ANDROID_KEYSTORE_BASE64` (`base64 -w0 pylon.p12`) and `ANDROID_KEYSTORE_PASSWORD`.
+`git tag v1.2.3 && git push origin v1.2.3` is all. [`apk.yaml`](.github/workflows/apk.yaml) runs the checks, builds and signs `pylon-v1.2.3.apk`, and attaches it to the release of the tag. The version comes from the tag.
+
+It needs these secrets of the repository (*Settings, Secrets and variables, Actions*):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 ~/pylon-key/pylon.p12` |
+| `ANDROID_KEYSTORE_PASSWORD` | `cat ~/pylon-key/password` |
+
+Without them, or with another key than that of the earlier releases, it stops before it builds. *Actions, apk, Run workflow* builds an APK without a release and without the key.
+
+The pages of the wiki are in [`wiki/`](wiki), and [`wiki.yaml`](.github/workflows/wiki.yaml) publishes them when `main` changes.
+
+## Responsible AI disclosure
+
+Much of this repository was written with the help of AI coding tools. I properly tested it, to the best of my ability, with Proxmox VE and Proxmox Backup Server. If
+something looks wrong, please say so in an [issue](https://github.com/RayvenClaw/pylon/issues).
 
 ## Licence
 
-GPL-3.0-only, see [LICENSE](LICENSE). What else is in the app and under which terms: [docs/licences.md](docs/licences.md).
+Copyright © 2027 RayvenClaw
+
+Pylon is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, **version 3 only** (`GPL-3.0-only`), see [LICENSE](LICENSE). It comes without any
+warranty.
+
+What it is made with keeps its own licence: [docs/licences.md](docs/licences.md). The texts are in the app under *Settings, About*.

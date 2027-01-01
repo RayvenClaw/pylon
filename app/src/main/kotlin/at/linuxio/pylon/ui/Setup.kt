@@ -84,9 +84,12 @@ fun SetupPage() = Under("Settings") {
             if (on && !canLock(context)) shell.say("Set up a screen lock on this phone first")
             else shell.app.store.change { it.copy(lock = on) }
         }
-        Toggle("Announce failures", settings.watch, hint = "About every 15 minutes: failed tasks, nodes that went offline, lost quorum. A server that asks for a second factor can only be looked at with an API token.") { on ->
+        Toggle("Announce failures", settings.watch, hint = "About every 15 minutes: failed tasks, nodes that went offline, lost quorum, storages that fill up. A server that asks for a second factor can only be looked at with an API token.") { on ->
             if (on && Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else watch(on)
         }
+        val limits = listOf(80, 85, 90, 95, 101)
+        Muted("Call a storage full from")
+        Segments(limits.map { if (it > 100) "Never" else "$it %" }, limits.indexOf(settings.full)) { i -> shell.app.store.change { it.copy(full = limits[i]) } }
     }
     Card { NavRow("About", "Version ${BuildConfig.VERSION_NAME}, licences", Icons.Info) { shell.go("about") { AboutPage() } } }
 }

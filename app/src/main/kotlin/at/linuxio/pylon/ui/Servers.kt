@@ -146,7 +146,7 @@ fun ServerPage(old: Server?) {
                     shell.app.store.change { s -> s.copy(servers = s.servers.filter { it.id != old.id }) }
                     shell.app.hub.forget(old.id)
                     shell.cache.clear()
-                    shell.nav.choose(Tab.OVERVIEW)
+                    shell.nav.choose(shell.nav.root())
                     shell.refresh()
                 }
             }

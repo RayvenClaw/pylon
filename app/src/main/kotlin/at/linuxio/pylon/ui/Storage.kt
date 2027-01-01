@@ -42,10 +42,52 @@ fun Shell.storageItem(node: String, row: JsonObject): Item {
 
 fun Shell.storages(node: String? = null) = list(
     node?.let { "Storage of $it" } ?: "Storage", "storages/${node.orEmpty()}", "No storage.",
+    add = listOfNotNull(Act("Add a storage", Icons.Plus) { addStorage() }.takeIf { node == null }),
     bulk = listOf(Act("Storage configuration", Icons.Gear) { storageConfig() }),
 ) { api ->
     if (node != null) api.get("nodes/$node/storage").list.sortedBy { it.str("storage") }.map { storageItem(node, it) }
     else api.get("cluster/resources", "type" to "storage").list.sortedWith(compareBy({ it.str("storage") }, { it.str("node") })).map { storageItem(it.str("node"), it) }
+}
+
+/** What a storage of each kind usually holds. */
+private val usual = mapOf(
+    "dir" to "images,rootdir,iso,vztmpl,backup", "nfs" to "images,rootdir,iso,vztmpl,backup", "cifs" to "images,rootdir,iso,vztmpl,backup",
+    "pbs" to "backup", "lvmthin" to "images,rootdir", "zfspool" to "images,rootdir",
+)
+
+private fun Shell.addStorage() = form(
+    "Add a storage", "Add", note = "It is set up for the whole cluster. Nothing is formatted: the folder, share, pool or datastore has to be there.",
+    ask = { _ ->
+        fun only(vararg types: String): (Map<String, String>) -> Boolean = { it["type"] in types }
+        listOf(
+            choice("type", "Kind", "dir", "dir" to "Folder on the nodes", "nfs" to "NFS", "cifs" to "SMB/CIFS", "pbs" to "Proxmox Backup Server", "lvmthin" to "LVM thin pool", "zfspool" to "ZFS pool"),
+            In("storage", "Name", required = true, hint = "Letters, digits, - and _"),
+            In("path", "Folder", required = true, hint = "e.g. /mnt/data", shown = only("dir")),
+            switch("is_mountpoint", "Something is mounted there", false, "Then it is used only while it is mounted", only("dir")),
+            In("server", "Server", required = true, hint = "Address or name", shown = only("nfs", "cifs", "pbs")),
+            In("export", "Export", required = true, hint = "e.g. /srv/pve", shown = only("nfs")),
+            In("share", "Share", required = true, shown = only("cifs")),
+            In("datastore", "Datastore", required = true, shown = only("pbs")),
+            In("namespace", "Namespace", hint = "Empty for the root", shown = only("pbs")),
+            In("username", "User", hint = "e.g. backup@pbs, or a token backup@pbs!pve", required = true, shown = only("pbs")),
+            In("user", "User", hint = "Empty for a guest", shown = only("cifs")),
+            In("password", "Password", Kind.SECRET, shown = only("cifs", "pbs")),
+            In("fingerprint", "Fingerprint", hint = "SHA-256, if it signs its own certificate", shown = only("pbs")),
+            In("vgname", "Volume group", required = true, shown = only("lvmthin")),
+            In("thinpool", "Thin pool", required = true, shown = only("lvmthin")),
+            In("pool", "Pool", required = true, hint = "e.g. tank or rpool/data", shown = only("zfspool")),
+            In("content", "Holds", hint = "Empty: what this kind usually holds. Else some of images, rootdir, iso, vztmpl, backup, snippets, import"),
+            In("nodes", "Only on these nodes", hint = "Separated by commas. Empty for all"),
+        )
+    },
+) { api, v ->
+    val type = v["type"]!!
+    val asIs = listOf("storage", "path", "server", "export", "share", "datastore", "namespace", "password", "fingerprint", "vgname", "thinpool", "pool", "nodes").map { it to v.opt(it)?.trim() }
+    api.post(
+        "storage", "type" to type, *asIs.toTypedArray(), "username" to (v.opt("username") ?: v.opt("user")), "is_mountpoint" to v.on("is_mountpoint").takeIf { it },
+        "content" to (v.opt("content") ?: usual[type]),
+    )
+    null
 }
 
 /** What the datacenter has set up, as opposed to what is in it. */
@@ -113,6 +155,7 @@ fun StoragePage(node: String, storage: String, holds: String) {
     Screen(
         storage, loaded,
         actions = {
+            IconButton(Icons.Pulse, "History") { shell.spaceHistory(storage, storageSource(node, storage), storageGraphs) }
             if (kind == "iso" || kind == "vztmpl") IconButton(Icons.Plus, "Add a file") {
                 shell.menu(
                     "Add to $storage",

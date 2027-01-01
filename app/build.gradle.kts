@@ -6,7 +6,7 @@ plugins {
 }
 
 // 1.2.3 -> 1002003; Android installs only versions with a higher code
-val version = providers.gradleProperty("appVersion").getOrElse("0.1.0")
+val version = providers.gradleProperty("appVersion").getOrElse("0.2.0")
 val versionNumber = version.substringBefore('-').split('.').map(String::toInt).let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
 
 android {
@@ -79,6 +79,9 @@ android {
                 if (lab.isNotEmpty()) {
                     it.outputs.upToDateWhen { false }
                     it.testLogging.showStandardStreams = true
+                    it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                    // most of the time they wait for a node; no two classes touch the same things there
+                    it.maxParallelForks = 2
                 }
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
                 // ./gradlew test -Pscreenshots=/some/folder makes a picture of every page

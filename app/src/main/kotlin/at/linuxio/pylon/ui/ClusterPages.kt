@@ -16,16 +16,27 @@ import kotlinx.serialization.json.JsonObject
 
 fun Shell.firewall(path: String, title: String) = list(
     title, "firewall/$path", "No rules.",
-    add = listOf(Act("Add a rule", Icons.Plus) { editRule(path, null) }),
-    bulk = listOf(Act("Firewall settings", Icons.Gear) { firewallOptions(path) }),
+    add = listOf(Act("Add a rule", Icons.Plus) { editRule("$path/rules", null) }),
+    bulk = listOfNotNull(
+        Act("Firewall settings", Icons.Gear) { firewallOptions(path) },
+        Act("Insert a security group", Icons.Folder) { insertGroup(path) },
+        Act("Security groups", Icons.Folder, "Rules to use in many places") { groups() }.takeIf { path == "cluster/firewall" },
+        Act("IP sets", Icons.List, "Addresses under one name") { ipSets(path) }.takeIf { !path.startsWith("nodes/") || path.count { it == '/' } > 2 },
+        Act("Aliases", Icons.Edit, "Names for addresses") { aliases(path) }.takeIf { !path.startsWith("nodes/") || path.count { it == '/' } > 2 },
+    ),
 ) { api ->
     val on = api.get("$path/options").obj.bool("enable", path.startsWith("nodes/"))
     val state = Item(
         if (on) "The firewall is on here" else "The firewall is off here", "Rules count only while it is on, also for the datacenter as a whole", Icons.Shield,
         if (on) Tone.OK else Tone.OFF, open = { firewallOptions(path) },
     )
-    listOf(state) + api.get("$path/rules").list.map { rule ->
-        val at = "$path/rules/${rule.long("pos")}"
+    listOf(state) + rules(api, "$path/rules")
+}
+
+/** The rules that lie under [all]: of the datacenter, a node, a guest or a security group. */
+private fun Shell.rules(api: Api, all: String): List<Item> =
+    api.get(all).list.map { rule ->
+        val at = "$all/${rule.long("pos")}"
         val enabled = rule.bool("enable")
         val group = rule.str("type") == "group"
         Item(
@@ -37,11 +48,120 @@ fun Shell.firewall(path: String, title: String) = list(
             Icons.Shield, if (!enabled) Tone.OFF else if (rule.str("action") == "ACCEPT") Tone.OK else Tone.BAD, tag = if (enabled) null else "off",
             menu = listOfNotNull(
                 Act(if (enabled) "Turn off" else "Turn on", Icons.Power) { act("Changing the rule") { it.put(at, "enable" to !enabled); null } },
-                Act("Change", Icons.Edit) { editRule(path, rule) }.takeIf { !group },
+                Act("Change", Icons.Edit) { editRule(all, rule) }.takeIf { !group },
                 Act("Delete", Icons.Trash, danger = true) { confirm("Delete this rule?", "", "Delete") { act("Deleting the rule") { it.delete(at); null } } },
             ),
         )
     }
+
+private fun Shell.insertGroup(path: String) = form(
+    "Insert a security group", "Insert", note = "Its rules then count here too.",
+    ask = { api ->
+        listOf(
+            In("action", "Group", Kind.CHOICE, required = true, choices = api.get("cluster/firewall/groups").list.map { Choice(it.str("group"), words(it.str("group"), it.opt("comment")?.trim())) }),
+            In("iface", "Interface", hint = "Empty for all, e.g. net0"),
+            switch("enable", "On", true),
+        )
+    },
+) { api, v -> api.post("$path/rules", "type" to "group", "action" to v["action"], "iface" to v.opt("iface"), "enable" to v.on("enable")); null }
+
+private fun Shell.groups() = list(
+    "Security groups", "groups", "No group yet. It holds rules that are then inserted where they are needed.",
+    add = listOf(
+        Act("Add a group", Icons.Plus) {
+            form("Add a security group", "Add", ask = { _ -> listOf(In("group", "Name", required = true), In("comment", "Comment")) }) { api, v ->
+                api.post("cluster/firewall/groups", "group" to v["group"]!!.trim(), "comment" to v.opt("comment")); null
+            }
+        },
+    ),
+) { api ->
+    api.get("cluster/firewall/groups").list.map { group ->
+        val name = group.str("group")
+        val at = "cluster/firewall/groups/${part(name)}"
+        fun open() = list("Group $name", "group/$name", "No rules.", add = listOf(Act("Add a rule", Icons.Plus) { editRule(at, null) })) { rules(it, at) }
+        Item(
+            name, group.str("comment").trim(), Icons.Folder, open = ::open,
+            menu = listOf(
+                Act("Rules", Icons.List, run = ::open),
+                Act("Delete", Icons.Trash, danger = true) { confirm("Delete the group $name?", "It has to be empty.", "Delete") { act("Deleting $name") { it.delete(at); null } } },
+            ),
+        )
+    }
+}
+
+private fun Shell.ipSets(path: String) = list(
+    "IP sets", "ipsets/$path", "No set yet. In a rule it is named with a plus: +name.",
+    add = listOf(
+        Act("Add a set", Icons.Plus) {
+            form("Add an IP set", "Add", ask = { _ -> listOf(In("name", "Name", required = true), In("comment", "Comment")) }) { api, v ->
+                api.post("$path/ipset", "name" to v["name"]!!.trim(), "comment" to v.opt("comment")); null
+            }
+        },
+    ),
+) { api ->
+    api.get("$path/ipset").list.map { set ->
+        val name = set.str("name")
+        val at = "$path/ipset/${part(name)}"
+        fun open() = addresses(name, at)
+        Item(
+            name, set.str("comment").trim(), Icons.List, open = ::open,
+            menu = listOf(
+                Act("Addresses", Icons.List, run = ::open),
+                Act("Delete", Icons.Trash, danger = true) { confirm("Delete the set $name?", "With the addresses in it. Rules that use it stop working.", "Delete") { act("Deleting $name") { it.delete(at, "force" to true); null } } },
+            ),
+        )
+    }
+}
+
+private fun Shell.addresses(name: String, at: String) = list(
+    "Set $name", "ipset/$at", "No address is in it.",
+    add = listOf(
+        Act("Add an address", Icons.Plus) {
+            form(
+                "Add to $name", "Add",
+                ask = { _ -> listOf(In("cidr", "Address or network", required = true, hint = "e.g. 192.168.1.0/24, or an alias"), switch("nomatch", "Leave it out", false, "An exception from a larger network"), In("comment", "Comment")) },
+            ) { api, v -> api.post(at, "cidr" to v["cidr"]!!.trim(), "nomatch" to v.on("nomatch").takeIf { it }, "comment" to v.opt("comment")); null }
+        },
+    ),
+) { api ->
+    api.get(at).list.map { one ->
+        val cidr = one.str("cidr")
+        Item(
+            cidr, words(if (one.bool("nomatch")) "left out" else null, one.opt("comment")?.trim()), Icons.Network, if (one.bool("nomatch")) Tone.OFF else Tone.PLAIN,
+            menu = listOf(Act("Remove", Icons.Trash, danger = true) { confirm("Remove $cidr?", "", "Remove") { act("Removing $cidr") { it.delete("$at/${part(cidr)}"); null } } }),
+        )
+    }
+}
+
+private fun Shell.aliases(path: String) = list(
+    "Aliases", "aliases/$path", "No alias yet. It gives an address a name that rules can use.",
+    add = listOf(Act("Add an alias", Icons.Plus) { editAlias(path, null) }),
+) { api ->
+    api.get("$path/aliases").list.map { alias ->
+        val name = alias.str("name")
+        Item(
+            name, words(alias.str("cidr"), alias.opt("comment")?.trim()), Icons.Network,
+            menu = listOf(
+                Act("Change", Icons.Edit) { editAlias(path, alias) },
+                Act("Delete", Icons.Trash, danger = true) { confirm("Delete the alias $name?", "Rules that use it stop working.", "Delete") { act("Deleting $name") { it.delete("$path/aliases/${part(name)}"); null } } },
+            ),
+        )
+    }
+}
+
+private fun Shell.editAlias(path: String, old: JsonObject?) = form(
+    old?.let { "Alias ${it.str("name")}" } ?: "Add an alias", "Save",
+    ask = { _ ->
+        listOfNotNull(
+            In("name", "Name", required = true).takeIf { old == null },
+            In("cidr", "Address or network", value = old?.str("cidr").orEmpty(), required = true),
+            In("comment", "Comment", value = old?.str("comment")?.trim().orEmpty()),
+        )
+    },
+) { api, v ->
+    if (old == null) api.post("$path/aliases", "name" to v["name"]!!.trim(), "cidr" to v["cidr"]!!.trim(), "comment" to v.opt("comment"))
+    else api.put("$path/aliases/${part(old.str("name"))}", "cidr" to v["cidr"]!!.trim(), "comment" to v["comment"])
+    null
 }
 
 private fun Shell.editRule(path: String, old: JsonObject?) = form(
@@ -63,11 +183,11 @@ private fun Shell.editRule(path: String, old: JsonObject?) = form(
     },
 ) { api, v ->
     val values = listOf("type", "action", "macro", "proto", "dport", "source", "dest", "iface", "comment").map { it to v.opt(it) }.toTypedArray()
-    if (old == null) api.post("$path/rules", *values, "enable" to v.on("enable"))
+    if (old == null) api.post(path, *values, "enable" to v.on("enable"))
     else {
         // what was emptied has to be named to go away
         val gone = listOf("macro", "proto", "dport", "source", "dest", "iface", "comment").filter { v.opt(it) == null && old.opt(it) != null }
-        api.put("$path/rules/${old.long("pos")}", *values, "enable" to v.on("enable"), "delete" to gone.joinToString(",").ifEmpty { null })
+        api.put("$path/${old.long("pos")}", *values, "enable" to v.on("enable"), "delete" to gone.joinToString(",").ifEmpty { null })
     }
     null
 }
@@ -131,9 +251,11 @@ fun Shell.ha() = list(
 }
 
 fun Shell.backupJobs() = list(
-    "Backup jobs", "backupJobs", "No job is set up: nothing is backed up by itself.",
+    "Backup jobs", "backupJobs", "No job is set up, and no guest needs one.",
     add = listOf(Act("Add a job", Icons.Plus) { editBackupJob(null) }),
 ) { api ->
+    val missed = runCatching { api.get("cluster/backup-info/not-backed-up").list }.getOrDefault(emptyList()).map { it.long("vmid") }.toSet()
+    val guests = if (missed.isEmpty()) emptyList() else api.get("cluster/resources", "type" to "vm").list.filter { it.long("vmid") in missed }.map(::guestOf).sortedBy { it.vmid }
     api.get("cluster/backup").list.map { job ->
         val id = job.str("id")
         val at = "cluster/backup/$id"
@@ -150,7 +272,7 @@ fun Shell.backupJobs() = list(
                 Act("Delete", Icons.Trash, danger = true) { confirm("Delete this job?", "Backups that were made stay.", "Delete") { act("Deleting the job") { it.delete(at); null } } },
             ),
         )
-    }
+    } + guests.map { Item(it.label, "No job backs it up", if (it.vm) Icons.Monitor else Icons.Cube, Tone.WARN, group = "Not backed up", open = { openGuest(it) }) }
 }
 
 /** What "Run now" of the web interface does: the same backup, asked of every node that it is for. */

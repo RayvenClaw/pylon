@@ -48,6 +48,7 @@ fun Shell.hardware(guest: Guest) = list(
     add = listOfNotNull(
         Act("Add a disk", Icons.Disk) { addDisk(guest) },
         Act("Add a network card", Icons.Network) { editNic(guest, null, "") },
+        Act("Cloud-init", Icons.Gear, "Name, keys and addresses for images that set themselves up") { cloudInit(guest) }.takeIf { guest.vm },
         Act("Add a CD drive", Icons.Disc) { editCd(guest, "ide2", "none") }.takeIf { guest.vm },
     ),
 ) { api ->
@@ -79,7 +80,7 @@ fun Shell.hardware(guest: Guest) = list(
         item(
             key, key, value.split(',').joinToString(", "), if (cd) Icons.Disc else Icons.Disk, "Disks",
             menu = listOfNotNull(
-                Act("Change the disc", Icons.Disc) { editCd(guest, key, file) }.takeIf { cd },
+                Act("Change the disc", Icons.Disc) { editCd(guest, key, file) }.takeIf { cd && "cloudinit" !in value },
                 Act("Make larger", Icons.Plus) { resize(guest, key) }.takeIf { !cd && !unused },
                 Act("Move to another storage", Icons.Move) { move(guest, key) }.takeIf { !cd && !unused && !key.startsWith("efi") },
                 Act(if (unused) "Delete the disk" else if (cd) "Remove the drive" else "Detach", Icons.Trash, danger = true) {

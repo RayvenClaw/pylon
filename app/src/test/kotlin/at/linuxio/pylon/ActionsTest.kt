@@ -30,7 +30,7 @@ class ActionsTest : Live() {
             while (api.get("nodes/${upid.split(':')[1]}/tasks/${part(upid)}/status").obj.str("status") != "stopped") Thread.sleep(500)
         }
         quietly { api.delete("cluster/ha/resources/${part("ct:300")}") }
-        for (guest in rows("cluster/resources", "type" to "vm").filter { it.long("vmid") >= 300 }) {
+        for (guest in rows("cluster/resources", "type" to "vm").filter { it.long("vmid") in 300..319 }) {
             val path = "nodes/${guest.str("node")}/${guest.str("type")}/${guest.long("vmid")}"
             quietly { finish(api.post("$path/status/stop")) }
             quietly { finish(api.delete(path, "purge" to true)) }
@@ -45,7 +45,7 @@ class ActionsTest : Live() {
             quietly { api.delete("nodes/pve1/network/vmbr7") }
             quietly { finish(api.put("nodes/pve1/network")) }
         }
-        for (file in rows("nodes/pve1/storage/pbs/content", "content" to "backup").filter { it.long("vmid") >= 300 }) {
+        for (file in rows("nodes/pve1/storage/pbs/content", "content" to "backup").filter { it.long("vmid") in 300..319 }) {
             val at = "nodes/pve1/storage/pbs/content/${part(file.str("volid"))}"
             quietly { api.put(at, "protected" to false) }
             quietly { finish(api.delete(at)) }
@@ -280,7 +280,7 @@ class ActionsTest : Live() {
             for (job in rows("config/$kind").filter { it.str("comment").startsWith("tried") }) api().delete("config/$kind/${job.str("id")}")
             open { editJob(kind, null) }; pick("Datastore", "backups"); type("Comment", "tried $kind"); if (kind == "prune") type("Keep last", "3")
             submit("Save")
-            val list: () -> Unit = { open { }; rule.onNodeWithContentDescription("${kind.replaceFirstChar { it.uppercase() }} jobs").performScrollTo().performClick(); rule.loaded() }
+            val list: () -> Unit = { open { }; rule.runOnIdle { shell.nav.choose(Tab.JOBS) }; rule.loaded() }
             list(); row("tried $kind", "Run now"); done()
             list(); row("tried $kind", "Change"); rule.loaded(); type("Schedule", "hourly"); submit("Save")
             check(rows("config/$kind").single { it.str("comment") == "tried $kind" }.str("schedule") == "hourly")

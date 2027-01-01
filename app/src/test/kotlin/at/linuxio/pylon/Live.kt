@@ -73,6 +73,16 @@ abstract class Live {
         act != null
     }
 
+    /** Scrolls down a page until it is there: what is further down is not made yet. */
+    protected fun reach(name: String): SemanticsNodeInteraction {
+        val page = rule.onAllNodes(hasScrollToNodeAction()).onFirst()
+        // the charts are asked for only when their place is reached
+        if (name.startsWith("Enlarge")) { page.performScrollToNode(hasText("Month")); rule.loaded() }
+        page.performScrollToNode(hasContentDescription(name))
+        rule.loaded()
+        return rule.onNodeWithContentDescription(name).performScrollTo()
+    }
+
     protected fun toggle(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
 
     private fun until(what: String, check: () -> Boolean) {

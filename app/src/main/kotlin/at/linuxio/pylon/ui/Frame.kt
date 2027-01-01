@@ -120,11 +120,12 @@ private fun Pages(nav: Nav) {
     }
     val top = nav.top
     val turner = rememberTurn(top.key, top.depth)
-    val main = top.page.tab != null
+    // the dashboard is about all servers, and the bar below leads to pages of one
+    val main = top.page.tab != null && top.page.tab != Tab.DASHBOARD
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))) {
         val bar = rememberWay(main, Motion.STATE)
         val bottom = if (main) WindowInsets.navigationBars.add(WindowInsets(bottom = 84.dp)) else WindowInsets.navigationBars.union(WindowInsets.ime)
-        BackHandler(nav.depth > 1 || top.page.tab != Tab.OVERVIEW) { nav.back() }
+        BackHandler(nav.depth > 1 || top.page.tab != nav.root()) { nav.back() }
         Box(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
                 .windowInsetsPadding(bottom.only(WindowInsetsSides.Bottom)).fades(main).turns(turner)
@@ -143,12 +144,18 @@ private fun Pages(nav: Nav) {
     }
 }
 
+/** Each server has main pages of its own: nothing that was looked up, filtered or opened for one is there for another. */
 @Composable
-fun TabContent(tab: Tab) = when (tab) {
+fun TabContent(tab: Tab) = if (tab == Tab.DASHBOARD) Dashboard() else key(shell.server?.id) { TabPage(tab) }
+
+@Composable
+private fun TabPage(tab: Tab) = when (tab) {
+    Tab.DASHBOARD -> Dashboard()
     Tab.OVERVIEW -> if (shell.backup) BackupOverview() else Overview()
     Tab.GUESTS -> Guests()
     Tab.NODES -> Nodes()
     Tab.STORES -> Datastores()
+    Tab.JOBS -> Jobs()
     Tab.TASKS -> Tasks()
 }
 
@@ -179,10 +186,12 @@ private fun TabBar(nav: Nav) = Row(
     @Composable
     fun tab(tab: Tab) = TabButton(
         when (tab) {
+            Tab.DASHBOARD -> Icons.Layers
             Tab.OVERVIEW -> Icons.Home
             Tab.GUESTS -> Icons.Monitor
             Tab.NODES -> Icons.Server
             Tab.STORES -> Icons.Disk
+            Tab.JOBS -> Icons.Clock
             Tab.TASKS -> Icons.List
         },
         tab, nav, place,
@@ -199,6 +208,7 @@ private fun TabBar(nav: Nav) = Row(
     if (shell.backup) {
         tab(Tab.STORES)
         add()
+        tab(Tab.JOBS)
         tab(Tab.TASKS)
     } else {
         tab(Tab.GUESTS)
@@ -319,6 +329,7 @@ fun MainBar(title: String, actions: @Composable RowScope.() -> Unit = {}) = Colu
             }
         }
         actions()
+        if (shell.nav.top.page.tab != Tab.DASHBOARD && shell.nav.root() == Tab.DASHBOARD) IconButton(Icons.Layers, "Dashboard") { shell.nav.choose(Tab.DASHBOARD) }
         IconButton(Icons.Gear, "Settings") { shell.go("setup") { SetupPage() } }
     }
 }
@@ -327,8 +338,8 @@ private fun Shell.servers() {
     val settings = app.store.settings.value
     menu(
         "Servers",
-        settings.servers.map { s -> Act(s.name, if (s.product == at.linuxio.pylon.api.Product.BACKUP) Icons.Backup else Icons.Server, "${s.host} · ${s.user}") { switchTo(s.id) } } +
+        listOfNotNull(Act("Dashboard", Icons.Layers, "All servers together") { nav.choose(Tab.DASHBOARD) }.takeIf { settings.servers.isNotEmpty() }) + settings.servers.map { s -> Act(s.name, if (s.product == at.linuxio.pylon.api.Product.BACKUP) Icons.Backup else Icons.Server, "${s.host} · ${s.user}") { switchTo(s.id) } } +
             Act("Add a server", Icons.Plus) { go("server/new") { ServerPage(null) } },
-        settings.servers.indexOfFirst { it.id == settings.server?.id },
+        if (nav.top.page.tab == Tab.DASHBOARD) 0 else settings.servers.indexOfFirst { it.id == settings.server?.id } + 1,
     )
 }

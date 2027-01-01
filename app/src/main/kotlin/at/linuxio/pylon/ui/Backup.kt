@@ -2,6 +2,7 @@ package at.linuxio.pylon.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,7 +36,7 @@ private fun stores(api: Api): List<Store> {
     }
 }
 
-private class BackupNow(val status: JsonObject?, val stores: List<Store>, val tasks: List<JsonObject>, val history: List<JsonObject>)
+private class BackupNow(val status: JsonObject?, val stores: List<Store>, val tasks: List<JsonObject>)
 
 private fun Shell.storeItem(store: Store) = Item(
     store.name,
@@ -52,7 +53,6 @@ fun BackupOverview() {
         BackupNow(
             runCatching { api.get("$NODE/status").obj }.getOrNull(), stores(api),
             runCatching { api.get("$NODE/tasks", "since" to since, "limit" to 500).list }.getOrDefault(emptyList()),
-            runCatching { api.get("$NODE/rrd", "timeframe" to "hour", "cf" to "AVERAGE").list }.getOrDefault(emptyList()),
         )
     }
     Screen(shell.server?.name.orEmpty(), loaded, main = true) { now ->
@@ -64,15 +64,13 @@ fun BackupOverview() {
             }
         }
         item {
-            androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = Sizes.edge), Arrangement.SpaceEvenly, maxItemsInEachRow = 4) {
+            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = Sizes.edge), Arrangement.SpaceEvenly, Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
                 Shortcut(Icons.Terminal, "Shell") { shell.terminal(ConsoleTarget(NODE), "Shell") }
                 Shortcut(Icons.Download, "Updates") { shell.updates("localhost") }
                 Shortcut(Icons.Gear, "Services") { shell.services("localhost") }
                 Shortcut(Icons.Disk, "Disks") { shell.disks("localhost") }
                 Shortcut(Icons.Doc, "System log") { shell.journal("localhost") }
-                Shortcut(Icons.Clock, "Prune jobs") { shell.jobs("prune") }
-                Shortcut(Icons.Check, "Verify jobs") { shell.jobs("verify") }
-                Shortcut(Icons.Copy, "Sync jobs") { shell.jobs("sync") }
+                Shortcut(Icons.Server, "Remotes") { shell.remotes() }
             }
         }
         now.status?.let { s ->
@@ -94,6 +92,7 @@ fun BackupOverview() {
             item { Section("Failed in the last day") }
             items(failed.take(8).map { shell.taskItem(it) })
         }
+        item { History(backupSource, backupGraphs) }
     }
 }
 
@@ -111,6 +110,7 @@ fun Datastores() {
 private fun Shell.datastore(store: String, ns: String = ""): Unit = list(
     if (ns.isEmpty()) store else "$store/$ns", "store/$store/$ns", "No backups here yet.",
     bulk = listOfNotNull(
+        Act("History", Icons.Pulse, "Space and transfer over time") { spaceHistory(store, datastoreSource(store), datastoreGraphs) { api -> stores(api).firstOrNull { it.name == store }?.full?.takeIf { it > System.currentTimeMillis() / 1000 } } },
         Act("Run garbage collection", Icons.Trash, "Frees the space of what was removed") { act("Garbage collection on $store") { it.post("admin/datastore/$store/gc") } },
         Act("Verify all", Icons.Check) { act("Verifying $store") { it.post("admin/datastore/$store/verify", "ns" to ns.ifEmpty { null }) } },
         Act("Prune", Icons.Clock, "Remove old snapshots of every group") { prune(store, ns, null) },
@@ -193,25 +193,34 @@ private fun Shell.prune(store: String, ns: String, group: Pair<String, String>?)
     else api.post("admin/datastore/$store/prune", *all, "backup-type" to group.first, "backup-id" to group.second)
 }
 
-private fun Shell.jobs(kind: String) = list(
-    "${kind.replaceFirstChar { it.uppercase() }} jobs", "jobs/$kind", "No job of this kind.",
-    add = listOf(Act("Add a job", Icons.Plus) { editJob(kind, null) }),
-    every = 10000,
-) { api ->
-    api.get("admin/$kind").list.map { job ->
-        val id = job.str("id")
-        val state = job.opt("last-run-state")
-        Item(
-            job.opt("comment") ?: id,
-            words(job.opt("store"), job.opt("remote")?.let { "from $it/${job.str("remote-store")}" }, job.opt("schedule"), state?.let { "last: $it" }, job.opt("next-run")?.let { "next ${moment(job.long("next-run"))}" }),
-            Icons.Clock, if (state == null) Tone.PLAIN else if (state == "OK") Tone.OK else Tone.BAD, tag = if (job.bool("disable")) "off" else null,
-            menu = listOf(
-                Act("Run now", Icons.Play) { act("Running $id") { it.post("admin/$kind/$id/run") } },
-                Act("Change", Icons.Edit) { editJob(kind, job) },
-                Act("Delete", Icons.Trash, danger = true) { confirm("Delete the job $id?", "", "Delete") { act("Deleting $id") { it.delete("config/$kind/$id"); null } } },
-            ),
-        )
+private val kinds = listOf("prune", "verify", "sync")
+
+/** Everything that the server does by itself. */
+@Composable
+fun Jobs() {
+    val shell = shell
+    val loaded = load("jobs", every = 10000) { api -> kinds.flatMap { kind -> api.get("admin/$kind").list.map { shell.jobItem(kind, it) } } }
+    Screen("Jobs", loaded, main = true) { jobs ->
+        if (jobs.isEmpty()) item { Empty(Icons.Clock, "No jobs", "Nothing is pruned, verified or copied by itself. Add a job with the button below.") }
+        items(jobs)
     }
+}
+
+private fun Shell.jobItem(kind: String, job: JsonObject): Item {
+    val id = job.str("id")
+    val state = job.opt("last-run-state")
+    return Item(
+        job.opt("comment") ?: id,
+        words(job.opt("store"), job.opt("remote")?.let { "from $it/${job.str("remote-store")}" }, job.opt("schedule"), state?.let { "last: $it" }, job.opt("next-run")?.let { "next ${moment(job.long("next-run"))}" }),
+        if (kind == "prune") Icons.Clock else if (kind == "verify") Icons.Check else Icons.Copy,
+        if (state == null) Tone.PLAIN else if (state == "OK") Tone.OK else Tone.BAD, tag = if (job.bool("disable")) "off" else null,
+        group = "${kind.replaceFirstChar { it.uppercase() }} jobs",
+        menu = listOf(
+            Act("Run now", Icons.Play) { act("Running $id") { it.post("admin/$kind/$id/run") } },
+            Act("Change", Icons.Edit) { editJob(kind, job) },
+            Act("Delete", Icons.Trash, danger = true) { confirm("Delete the job $id?", "", "Delete") { act("Deleting $id") { it.delete("config/$kind/$id"); null } } },
+        ),
+    )
 }
 
 fun Shell.editJob(kind: String, old: JsonObject?) = form(
@@ -225,7 +234,7 @@ fun Shell.editJob(kind: String, old: JsonObject?) = form(
             "prune" -> keeps.map { (key, label) -> number(key, "Keep ${label.lowercase()}", old?.str(key).orEmpty()) }
             "verify" -> listOf(switch("ignore-verified", "Skip what was verified", old?.bool("ignore-verified", true) ?: true), number("outdated-after", "Verify again after days", old?.str("outdated-after") ?: "30"))
             else -> listOf(
-                In("remote", "Remote", Kind.CHOICE, old?.str("remote").orEmpty(), required = true, hint = "Remotes are set up in the web interface", choices = api.get("config/remote").list.map { Choice(it.str("name")) }),
+                In("remote", "Remote", Kind.CHOICE, old?.str("remote").orEmpty(), required = true, hint = "Another Backup Server, see Remotes on the overview", choices = api.get("config/remote").list.map { Choice(it.str("name")) }),
                 In("remote-store", "Its datastore", value = old?.str("remote-store").orEmpty(), required = true),
                 switch("remove-vanished", "Remove what is gone there", old?.bool("remove-vanished") ?: false),
             )
@@ -252,3 +261,51 @@ private fun gcState(state: JsonObject): List<Item> = state.entries
             Icons.Info,
         )
     }
+
+/** Other Backup Servers that sync jobs get from. */
+fun Shell.remotes() = list(
+    "Remotes", "remotes", "No other Backup Server is known. Sync jobs copy from one.",
+    add = listOf(Act("Add a remote", Icons.Plus) { editRemote(null) }),
+) { api ->
+    api.get("config/remote").list.sortedBy { it.str("name") }.map { remote ->
+        val name = remote.str("name")
+        Item(
+            name, words(remote.str("host") + remote.opt("port")?.let { ":$it" }.orEmpty(), remote.opt("auth-id"), remote.opt("comment")), Icons.Server,
+            menu = listOf(
+                Act("Datastores there", Icons.Disk, "Shows also whether it answers") {
+                    list("Datastores of $name", "remote/$name", "It has no datastore that this user may see.") { a ->
+                        a.get("config/remote/${part(name)}/scan").list.map { Item(it.str("store"), it.str("comment"), Icons.Disk) }
+                    }
+                },
+                Act("Change", Icons.Edit) { editRemote(remote) },
+                Act("Delete", Icons.Trash, danger = true) { confirm("Delete the remote $name?", "Sync jobs that use it have to go first.", "Delete") { act("Deleting $name") { it.delete("config/remote/${part(name)}"); null } } },
+            ),
+        )
+    }
+}
+
+private fun Shell.editRemote(old: JsonObject?) = form(
+    old?.let { "Remote ${it.str("name")}" } ?: "Add a remote", "Save",
+    ask = { _ ->
+        listOfNotNull(
+            In("name", "Name", required = true).takeIf { old == null },
+            In("host", "Address", value = old?.str("host").orEmpty(), required = true),
+            number("port", "Port", old?.str("port").orEmpty(), "8007 if empty"),
+            In("auth-id", "User or token", value = old?.str("auth-id").orEmpty(), required = true, hint = "e.g. sync@pbs or sync@pbs!token"),
+            In("password", "Password or secret", Kind.SECRET, required = old == null, hint = if (old == null) null else "Empty keeps the one that is stored"),
+            In("fingerprint", "Fingerprint", value = old?.str("fingerprint").orEmpty(), hint = "SHA-256, if it signs its own certificate"),
+            In("comment", "Comment", value = old?.str("comment").orEmpty()),
+        )
+    },
+) { api, v ->
+    val values = arrayOf(
+        "host" to v["host"]!!.trim(), "port" to v.opt("port"), "auth-id" to v["auth-id"]!!.trim(), "fingerprint" to v.opt("fingerprint")?.trim(), "comment" to v.opt("comment"),
+        "password" to v.opt("password"),
+    )
+    if (old == null) api.post("config/remote", "name" to v["name"]!!.trim(), *values)
+    else {
+        val gone = listOf("port", "fingerprint", "comment").filter { v.opt(it) == null && old.opt(it) != null }
+        api.put("config/remote/${part(old.str("name"))}", *values, "delete" to gone.joinToString(",").ifEmpty { null })
+    }
+    null
+}
