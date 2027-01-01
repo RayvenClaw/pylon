@@ -37,7 +37,10 @@ private fun Shell.remove(guest: Guest, key: String, what: String) =
 
 /** A single value of the configuration, asked in a box. */
 private fun Shell.value(guest: Guest, key: String, label: String, now: String, typed: Typed = Typed.CODE) {
-    question = Question(label, field = label, start = now, typed = typed) { set(guest, "Saving $key", key to it.trim()) }
+    question = Question(label, field = label, start = now, typed = typed) {
+        // an empty value is not one: what is emptied goes away
+        if (it.isNotBlank()) set(guest, "Saving $key", key to it.trim()) else if (now.isNotEmpty()) set(guest, "Saving $key", "delete" to key)
+    }
 }
 
 private fun Shell.pick(guest: Guest, key: String, label: String, now: String, vararg options: Pair<String, String>) =
@@ -199,7 +202,7 @@ fun Shell.options(guest: Guest) = list("Options of ${guest.label}", "options/${g
     val waiting = pending(api, guest)
     fun item(key: String, title: String, hint: String, open: () -> Unit) = Item(title, hint, Icons.Gear, tag = if (key in waiting) "pending" else null, open = open)
     fun flag(key: String, title: String, preset: Boolean = false): Item {
-        val on = config[key]?.let { it.startsWith("1") } ?: preset
+        val on = config[key]?.let { it.startsWith("1") || "enabled=1" in it } ?: preset
         return item(key, title, if (on) "Yes" else "No") { set(guest, "Saving $key", key to !on) }
     }
     fun text(key: String, title: String, preset: String = "") = item(key, title, config[key] ?: preset) { value(guest, key, title, config[key].orEmpty()) }

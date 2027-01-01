@@ -24,19 +24,18 @@ import at.linuxio.pylon.api.long
 import at.linuxio.pylon.api.num
 import at.linuxio.pylon.data.Server
 import at.linuxio.pylon.health
+import java.util.stream.Collectors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import java.util.stream.Collectors
 
 private const val OFTEN = 10_000L
 
-/** Everything there is, of all servers together: what there is of it, what is taken, and what is wrong. */
+/** Asks all [servers] again and again how they are, and says what each said last. */
 @Composable
-fun Dashboard() {
+private fun healths(servers: List<Server>): Pair<Map<String, Health>, Boolean> {
     val shell = shell
-    val servers = shell.app.store.shown.servers
     val seen = remember { mutableStateMapOf<String, Health>().apply { servers.forEach { s -> (shell.cache["health/${s.id}"] as? Health)?.let { put(s.id, it) } } } }
     val asking = remember { mutableStateMapOf<String, Boolean>() }
     val owner = LocalLifecycleOwner.current
@@ -58,16 +57,26 @@ fun Dashboard() {
             }
         }
     }
+    return seen to servers.any { asking[it.id] == true }
+}
+
+/** Everything there is, of all servers together: what there is of it, what is taken, and what is wrong. */
+@Composable
+fun Dashboard() {
+    val shell = shell
+    val servers = shell.app.store.shown.servers
+    val (seen, busy) = healths(servers)
     val page = remember { Loaded<Unit>().apply { value = Unit } }
-    page.busy = servers.any { asking[it.id] == true }
+    page.busy = busy
     val known = servers.mapNotNull { server -> seen[server.id]?.let { server to it } }
-    Screen("Dashboard", page, main = true) {
+    fun guests() = if (servers.count { it.product == Product.VE } > 1) shell.go("everywhere") { AllGuests() } else shell.first(Product.VE, Tab.GUESTS)
+    Screen("Dashboard", page, main = true, actions = { if (servers.count { it.product == Product.VE } > 1) IconButton(Icons.Search, "Find a guest", onClick = ::guests) }) {
         val all = known.mapNotNull { it.second.sums }.fold(Sums(), Sums::plus)
         val virtual = servers.any { it.product == Product.VE }
         val backup = servers.any { it.product == Product.BACKUP }
         item {
             Row(Modifier.padding(horizontal = Sizes.edge), Arrangement.spacedBy(10.dp)) {
-                if (virtual) Figure("${all.guestsUp}", "of ${plural(all.guests, "guest")} running", Modifier.weight(1f), strong = true) { shell.first(Product.VE, Tab.GUESTS) }
+                if (virtual) Figure("${all.guestsUp}", "of ${plural(all.guests, "guest")} running", Modifier.weight(1f), strong = true) { guests() }
                 if (virtual) Figure("${all.nodesUp}/${all.nodes}", "nodes online", Modifier.weight(1f), bad = all.nodesUp < all.nodes) { shell.first(Product.VE, Tab.NODES) }
                 else Figure("${all.stores}", if (all.stores == 1) "datastore" else "datastores", Modifier.weight(1f), strong = true) { shell.first(Product.BACKUP, Tab.STORES) }
             }
@@ -88,6 +97,40 @@ fun Dashboard() {
         // those that answer: which they are has to stay the same while the charts are looked at
         val parts = known.filter { it.second.sums != null }.map { (server, health) -> Part(server, health.online, health.sums?.cores ?: 0.0) }
         if (parts.isNotEmpty()) item { History(everything(shell, parts), clusterGraphs, "History of all") }
+    }
+}
+
+/** The guests of all servers, to find one of which it is not known where it is. */
+@Composable
+fun AllGuests() {
+    val shell = shell
+    val servers = shell.app.store.shown.servers.filter { it.product == Product.VE }
+    val (seen, busy) = healths(servers)
+    var search by rememberSaveable { mutableStateOf("") }
+    var show by rememberSaveable { mutableStateOf(0) }
+    val page = remember { Loaded<Unit>().apply { value = Unit } }
+    page.busy = busy
+    Screen(
+        "All guests", page,
+        head = {
+            Field(search, { search = it }, "Search name, ID or tag", Modifier.padding(horizontal = Sizes.edge), typed = Typed.CODE, last = true)
+            Segments(guestStates, show, Modifier.padding(horizontal = Sizes.edge, vertical = 8.dp)) { show = it }
+        },
+    ) {
+        val found = servers.flatMap { server ->
+            seen[server.id]?.guests.orEmpty().filter { it.matches(search, show) }.map { row ->
+                // without what can be done with it: that would be asked of the server the app is on
+                val item = shell.guestItem(row)
+                Item(item.title, item.hint, item.icon, item.tone, item.tag, group = server.name, open = {
+                    if (shell.server?.id != server.id) shell.switchTo(server.id)
+                    shell.openGuest(guestOf(row))
+                })
+            }
+        }
+        val silent = servers.filter { seen[it.id]?.reached == false }
+        if (silent.isNotEmpty()) item { Muted("Without ${silent.joinToString { it.name }}: no answer.", Modifier.padding(horizontal = Sizes.pad)) }
+        if (found.isEmpty() && !busy) item { Empty(Icons.Search, "Nothing found", "No guest matches what you chose.") }
+        items(found)
     }
 }
 

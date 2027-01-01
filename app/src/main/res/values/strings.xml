@@ -2,4 +2,6 @@
 <resources>
     <string name="app">Pylon</string>
     <string name="widget">Server status</string>
+    <string name="widget_about">How your servers are, and what is wrong with them</string>
+    <string name="widget_sample">Home\n3/3 nodes · 12/14 guests running\n\nVault\n2 datastores</string>
 </resources>

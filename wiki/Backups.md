@@ -18,6 +18,6 @@ Restore one now and then just to see that it works.
 
 ## Jobs
 
-*Overview, Backup jobs* lists what is backed up by itself, and below it every guest that is **in no job**. A job has a schedule (`21:00`, `mon..fri 02:00`), takes all guests or chosen ones, and may say how many backups to keep, like `keep-last=3,keep-weekly=2`.
+*Overview, Backup jobs* lists what is backed up by itself, and below it every guest that is **in no job**. A job has a schedule (`21:00`, `mon..fri 02:00`), takes all guests, chosen ones or those of a pool, and may say how many backups to keep, like `keep-last=3,keep-weekly=2`.
 
 *Run now* does the same backup at once.

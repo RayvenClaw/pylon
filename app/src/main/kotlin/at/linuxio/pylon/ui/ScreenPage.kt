@@ -79,7 +79,14 @@ class Remote {
     var state by mutableStateOf<String?>("Connecting…")
     var ctrl by mutableStateOf(false)
     var alt by mutableStateOf(false)
+    private var closed = false
     private val out = Executors.newSingleThreadExecutor()
+
+    /** Whoever left while it was being opened does not want it any more, and it must not stay open. */
+    @Synchronized
+    fun take(opened: Pipe) {
+        if (closed) opened.close() else pipe = opened
+    }
 
     private fun send(what: Rfb.() -> Unit) {
         val to = rfb ?: return
@@ -121,7 +128,9 @@ class Remote {
         key(CTRL, true); key(ALT, true); press(0xffff); key(ALT, false); key(CTRL, false)
     }
 
+    @Synchronized
     fun close() {
+        closed = true
         val to = pipe
         pipe = null
         rfb = null
@@ -150,7 +159,7 @@ fun ScreenPage(guest: Guest) {
         try {
             withContext(Dispatchers.IO) {
                 val (pipe, password) = shell.app.hub.api(server.id).screen(ConsoleTarget(guest.path))
-                remote.pipe = pipe
+                remote.take(pipe)
                 val rfb = Rfb(pipe.input, pipe::write, password, changed = { screen ->
                     var bitmap = remote.bitmap
                     if (bitmap == null || bitmap.width != screen.width || bitmap.height != screen.height) {
@@ -218,53 +227,20 @@ fun ScreenPage(guest: Guest) {
             AndroidView({ KeyCatcher(it).also { v -> keys = v } }, Modifier.size(1.dp)) { it.typist = Typist(remote::key, remote::words) }
             Canvas(
                 Modifier.fillMaxSize().onSizeChanged { view = it }.semantics { contentDescription = "Screen of ${guest.label}" }
-                    .pointerInput(remote, dragging) {
-                        // one finger taps, or moves; two zoom, or tap for the right button; a finger that rests is it too
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            var travelled = 0f
-                            var fingers = 1
-                            var at = down.position
-                            var held = false
-                            var rested = false
-                            while (true) {
-                                val event = if (travelled < viewConfiguration.touchSlop && fingers == 1 && !rested && !dragging) {
-                                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitPointerEvent() }
-                                } else awaitPointerEvent()
-                                if (event == null) {
-                                    rested = true
-                                    val (x, y) = there(at)
-                                    remote.click(x, y, 4)
-                                    continue
-                                }
-                                val pressed = event.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
-                                fingers = maxOf(fingers, pressed.size)
-                                val moved = event.calculatePan()
-                                travelled += moved.getDistance()
-                                at = pressed.first().position
-                                if (pressed.size > 1) {
-                                    val factor = event.calculateZoom()
-                                    zoom = (zoom * factor).coerceIn(1f, 6f)
-                                    pan = within(pan * factor + moved)
-                                } else if (fingers == 1 && travelled >= viewConfiguration.touchSlop) {
-                                    if (dragging) {
-                                        val (x, y) = there(at)
-                                        if (!held) {
-                                            val (fromX, fromY) = there(down.position)
-                                            remote.point(fromX, fromY, 1)
-                                            held = true
-                                        }
-                                        remote.point(x, y, 1)
-                                    } else pan = within(pan + moved)
-                                }
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                            val (x, y) = there(at)
-                            if (held) remote.point(x, y, 0)
-                            else if (travelled < viewConfiguration.touchSlop * fingers && !rested) remote.click(x, y, if (fingers > 1) 4 else 1)
-                        }
-                    },
+                    .hands(
+                        remote, drags = dragging, zoomed = { zoom > 1f },
+                        tap = { at, button -> there(at).let { (x, y) -> remote.click(x, y, button) } },
+                        drag = { at, held -> there(at).let { (x, y) -> remote.point(x, y, if (held) 1 else 0) } },
+                        move = { by -> pan = within(pan + by) },
+                        pinch = { about, factor, by ->
+                            // what lies under the fingers stays there
+                            val from = about - Offset(view.width / 2f, view.height / 2f)
+                            val next = (zoom * factor).coerceIn(1f, 6f)
+                            val grown = next / zoom
+                            zoom = next
+                            pan = within(from + (pan - from) * grown + by)
+                        },
+                    ),
             ) {
                 remote.drawn
                 val bitmap = remote.bitmap ?: return@Canvas

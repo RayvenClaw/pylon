@@ -125,9 +125,9 @@ class Shell(val app: App) {
 
     /**
      * Does something on the server. If the answer is a task, it is watched to its end.
-     * [doing] is said at once, e.g. "Starting web01".
+     * [doing] is said at once, e.g. "Starting web01". [over] is told when the server has answered, whatever it said.
      */
-    fun act(doing: String, then: () -> Unit = {}, block: (Api) -> Any?) {
+    fun act(doing: String, then: () -> Unit = {}, over: () -> Unit = {}, block: (Api) -> Any?) {
         val server = server ?: return
         app.work.launch {
             try {
@@ -136,9 +136,11 @@ class Shell(val app: App) {
                 val upid = ((answer as? kotlinx.serialization.json.JsonElement)?.text)?.takeIf { it.startsWith("UPID:") }
                 then()
                 refresh()
-                if (upid == null) say("$doing: done") else watch(doing, server, upid)
+                if (upid == null) say("$doing: done") else launch { watch(doing, server, upid) }
             } catch (e: Exception) {
                 fail(e, server)
+            } finally {
+                over()
             }
         }
     }
@@ -169,6 +171,7 @@ class Shell(val app: App) {
             else say("$doing failed: ${exit.take(120)}", "Log", log)
             return
         }
+        say("$doing: the server does not say how it went", "Log", log)
     }
 
     /** Says what went wrong, and asks for what would put it right. */
@@ -201,7 +204,8 @@ class Shell(val app: App) {
         when (e) {
             is UnknownCertificate -> question = Question(
                 "Is this your server?",
-                "${e.address.host} has a certificate that this phone does not know. Compare its SHA-256 fingerprint with System → Certificates of that node:\n\n${e.fingerprint}",
+                (if (server.pins.isEmpty()) "${e.address.host} has a certificate that this phone does not know."
+                else "${e.address.host} shows another certificate than before. That is so after it was renewed or a node was added; else somebody may be in between.") + " Compare its SHA-256 fingerprint with System → Certificates of that node:\n\n${e.fingerprint}",
                 "It matches",
             ) {
                 app.store.change(server.id) { it.copy(pins = (it.pins + e.fingerprint).distinct()) }

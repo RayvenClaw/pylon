@@ -4,7 +4,9 @@ A *guest* is a virtual machine or a container. The **Guests** page searches name
 
 * **Tap** a guest to open it.
 * **Hold** it, or tap its dots, to start, shut down, reboot, pause or stop it right there.
-* **The dots at the top** of the page start, shut down or stop many at once. All are named before you agree.
+* **The dots at the top** of the page start, shut down, stop, back up or take a snapshot of many at once. It is done with the guests that are **shown**: search or filter first, and no others are touched. They are named before you agree.
+
+With several clusters, *Find a guest* on the dashboard searches all of them.
 
 *Shut down* asks the system inside to end. *Stop* is like pulling the plug.
 

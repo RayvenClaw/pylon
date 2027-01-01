@@ -72,10 +72,12 @@ private fun FormPage(
     val inputs = asked.value
     val answers = remember { mutableStateMapOf<String, String>() }
     var missing by remember { mutableStateOf(false) }
+    // what was sent once must not be sent again by a second tap
+    var sending by remember { mutableStateOf(false) }
     if (inputs != null) for (input in inputs) if (input.key !in answers) answers[input.key] = input.value
     Column(Modifier.fillMaxSize()) {
         TopBar(title, { shell.nav.back() })
-        BusyLine(asked.busy)
+        BusyLine(asked.busy || sending)
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp),
             Arrangement.spacedBy(14.dp),
@@ -89,7 +91,7 @@ private fun FormPage(
             }
         }
         if (inputs != null) BottomAction {
-            Button(submit, Modifier.weight(1f), primary = !danger, danger = danger) {
+            Button(submit, Modifier.weight(1f), primary = !danger, danger = danger, enabled = !sending) {
                 val shown = inputs.filter { it.shown(answers) }
                 if (shown.any { it.required && answers[it.key].isNullOrBlank() }) {
                     missing = true
@@ -97,7 +99,12 @@ private fun FormPage(
                     return@Button
                 }
                 val given = Answers(shown.associate { it.key to answers[it.key].orEmpty() })
-                val go = { shell.act(doing, then = { shell.nav.leave(spot) }) { send(it, given) } }
+                val go = {
+                    if (!sending) {
+                        sending = true
+                        shell.act(doing, then = { shell.nav.leave(spot) }, over = { sending = false }) { send(it, given) }
+                    }
+                }
                 if (confirm != null) shell.confirm(title, confirm, submit, danger) { go() } else go()
             }
         }

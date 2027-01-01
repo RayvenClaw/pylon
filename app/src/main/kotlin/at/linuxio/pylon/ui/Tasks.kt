@@ -13,11 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import at.linuxio.pylon.api.Api
 import at.linuxio.pylon.api.list
 import at.linuxio.pylon.api.long
 import at.linuxio.pylon.api.obj
@@ -96,19 +99,37 @@ fun Tasks() {
     }
 }
 
+private const val LINES = 5000
+
+/** Adds to what was [read] of a log what it says since. */
+private fun more(api: Api, path: String, read: MutableList<String>): List<String> {
+    while (true) {
+        val next = api.get("$path/log", "start" to read.size, "limit" to LINES).list.map { it.str("t") }
+        // said of a log that is still empty, in the place of its first line
+        if (read.isEmpty() && next == listOf("no content")) return emptyList()
+        read += next
+        if (next.size < LINES) return read.toList()
+    }
+}
+
 /** What one task says, line by line, while it says it. */
 @Composable
 fun TaskPage(node: String, upid: String) {
     val shell = shell
     val path = "nodes/${part(node)}/tasks/${part(upid)}"
-    val loaded = load("task/$upid", every = 1500) { api ->
+    val read = remember(upid) { ArrayList<String>() }
+    val loaded = load("task/$upid", every = 1500, until = { it.first.str("status") != "running" }) { api ->
+        // in this order: what has ended has said everything
         val status = api.get("$path/status").obj
-        status to api.get("$path/log", "limit" to 5000).list.map { it.str("t") }
+        status to synchronized(read) { more(api, path, read) }
     }
     val value = loaded.value
     val running = value?.first?.str("status") == "running"
     val list = rememberLazyListState()
-    LaunchedEffect(value?.second?.size) { if (running && value != null) list.scrollToItem(value.second.size) }
+    // whoever has gone up to read something stays there
+    var follows by remember { mutableStateOf(true) }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (!it) follows = !list.canScrollForward } }
+    LaunchedEffect(value?.second?.size) { if (running && follows) list.scrollToItem(value.second.size) }
     Column(Modifier.fillMaxSize()) {
         TopBar(value?.first?.what ?: "Task", { shell.nav.back() })
         BusyLine(running)

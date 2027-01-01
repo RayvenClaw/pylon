@@ -32,11 +32,13 @@ class Health(
     val line: String, val troubles: Map<String, String>, val reached: Boolean = true,
     /** null if the server did not say. */
     val sums: Sums? = null,
-    /** The guests that run, as /cluster/resources names them. */
-    val running: List<JsonObject> = emptyList(),
+    /** Its guests, as /cluster/resources names them. */
+    val guests: List<JsonObject> = emptyList(),
     /** The nodes that answer. */
     val online: List<String> = emptyList(),
-)
+) {
+    val running get() = guests.filter { it.str("status") == "running" }
+}
 
 /** What a server has of everything, and how much of it is taken. They can be added up. */
 class Sums(
@@ -90,7 +92,7 @@ fun health(app: App, server: Server): Health = try {
         val sums = sumsOf(nodes, resources)
         Health(
             "${sums.nodesUp}/${sums.nodes} nodes · ${sums.guestsUp}/${sums.guests} guests running", troubles, sums = sums,
-            running = resources.filter { (it.str("type") == "qemu" || it.str("type") == "lxc") && it.str("status") == "running" },
+            guests = resources.filter { it.str("type") == "qemu" || it.str("type") == "lxc" }.sortedBy { it.long("vmid") },
             online = nodes.filter { it.bool("online") }.map { it.str("name") },
         )
     } else {
@@ -114,8 +116,19 @@ fun health(app: App, server: Server): Health = try {
     Health("Open Pylon to sign in", emptyMap())
 } catch (e: at.linuxio.pylon.api.UnknownCertificate) {
     Health("Its certificate is not known", emptyMap(), reached = false)
+} catch (e: at.linuxio.pylon.api.ApiError) {
+    Health(if (e.status == 401) "Refuses the sign-in" else "Answers with an error: ${e.message?.lineSequence()?.first()}", emptyMap(), reached = false)
 } catch (e: Exception) {
     Health("Not reachable", emptyMap(), reached = false)
+}
+
+/**
+ * What is to be told of a server that was not reached [misses] times in a row before, and is [reached] now or not. Once is
+ * nothing: a phone loses its network all the time. The first is how often it was missed by now.
+ */
+fun absence(misses: Int, reached: Boolean): Pair<Int, String?> = when {
+    reached -> 0 to if (misses >= 2) "It answers again" else null
+    else -> (misses + 1).coerceAtMost(3) to if (misses == 1) "It cannot be reached" else null
 }
 
 /** Looks at the servers now and then, for the notifications and the widget. */
@@ -137,7 +150,10 @@ class Watch : JobService() {
             val health = health(app, server)
             val known = seen.getStringSet(server.id, emptySet()).orEmpty()
             val fresh = health.troubles.filterKeys { it !in known }
-            if (settings.watch && fresh.isNotEmpty()) tell(server, fresh.values.toList())
+            val (misses, absent) = absence(seen.getInt("misses/${server.id}", 0), health.reached)
+            seen.edit().putInt("misses/${server.id}", misses).apply()
+            val news = fresh.values + listOfNotNull(absent.takeIf { settings.absent })
+            if (settings.watch && news.isNotEmpty()) tell(server, news)
             // an unreachable server says nothing about what was told before
             if (health.reached) seen.edit().putStringSet(server.id, health.troubles.keys.toSet()).apply()
             server.name to health
@@ -148,7 +164,9 @@ class Watch : JobService() {
     private fun tell(server: Server, troubles: List<String>) {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Failures", NotificationManager.IMPORTANCE_DEFAULT))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(
+            this, server.id.hashCode(), Intent(this, MainActivity::class.java).putExtra(MainActivity.SERVER, server.id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val text = troubles.take(6).joinToString("\n")
         manager.notify(
             server.id.hashCode(),

@@ -2,7 +2,7 @@
 
 Pylon is `GPL-3.0-only`.
 
-Checked in January 2027 for version 0.2.0. This is a developer's check, not legal advice.
+Checked in January 2027 for version 0.3.0. This is a developer's check, not legal advice.
 
 ## In the app
 
