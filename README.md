@@ -1,6 +1,6 @@
 # Pylon
 
-A free Android app to manage Proxmox VE, its clusters, and Proxmox Backup Server: one dashboard for all of them, graphs, guests,
+A free Android app to manage Proxmox VE, its clusters, Proxmox Backup Server and Unraid: one dashboard for all of them, graphs, guests,
 consoles, backups and alerts. No account, no ads, no tracking. It talks to your servers and to nothing else. GPL-3.0-only.
 
 | | | | |
@@ -9,7 +9,7 @@ consoles, backups and alerts. No account, no ads, no tracking. It talks to your 
 
 **How to use it** is in the [wiki](https://github.com/RayvenClaw/pylon/wiki): adding a server, guests, consoles, backups, alerts, and what to do if something does not work.
 
-Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademark.
+Not made or endorsed by Proxmox Server Solutions GmbH or Lime Technology, Inc. Proxmox and Unraid are their trademarks.
 
 ## What it does
 
@@ -32,19 +32,25 @@ Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademar
 - Datastores, namespaces, backup groups and snapshots: verify, protect, comment, delete. Charts of space and transfer.
 - Prune, garbage collection, prune, verify and sync jobs, and the remotes they copy from.
 
+**Unraid** 7.2 or newer, or older with the plugin Unraid Connect
+
+- Docker containers with their load and log: start, stop, restart, pause, update, remove. Virtual machines: power and reset.
+- The array: disks, pools, starting and stopping it, parity checks. Shares, drives with SMART, temperatures, network, UPS, logs.
+- Its notices: read, archive, delete. Live charts; Unraid keeps no history.
+
 **On the phone**
 
 - A dashboard of all servers together: cores, memory, storage and backup space, what is used and what is free, what is wrong.
   One search for the guests of all of them.
 - Several servers. In a cluster the app turns to another node if the one you entered does not answer.
-- Sign in with a password (with TOTP or a recovery key) or an API token.
+- Sign in with a password (with TOTP or a recovery key) or an API token; to Unraid with an API key.
 - A server's own certificate is accepted only after you have compared its fingerprint, and then only that one.
-- Passwords and tokens are encrypted with a key of the phone's keystore. App lock with fingerprint or PIN.
+- Passwords, tokens and keys are encrypted with a key of the phone's keystore. App lock with fingerprint or PIN.
 - A widget, and notifications when a node, a guest or a task has trouble, a storage fills up, or, if you want, a server is gone (looked at every 15 minutes).
 - Android 10 or newer. Light and dark.
 
 Not in it: Proxmox Mail Gateway, security keys (WebAuthn) as second factor, and setting up a cluster, Ceph, SDN or
-datastores; the web interface does those.
+datastores, and making or configuring anything on Unraid; the web interface does those.
 
 ## Tests
 
@@ -54,6 +60,9 @@ machines: every page is opened, and most actions are done through the app's own 
 replication and the guest agent of a small Linux machine. What fingers do on the screen of a virtual machine has a test of its own. Signing in, the console, the app lock,
 the widget and the notifications were tried by hand in an Android 14 emulator; signing in, the app lock, saving files out of
 a backup and the whole-screen console in an Android 10 one.
+
+Unraid was **not tried on a real server**: it cannot be set up as a throwaway machine. `UnraidTest` opens its pages and does its
+actions against a stand-in that checks every question against the schema of the real API, in a new and an old version.
 
 **They do not cover:** what the test machines cannot do: Ceph, real disks with SMART, starting a
 machine with hardware passed through, Windows machines, single files out of the backup of a virtual machine (those of containers are tested), and a node failing over under high availability.
@@ -79,8 +88,9 @@ For the tests against real servers, `scripts/lab` sets them up in QEMU (about 10
 
 ```sh
 sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh && sh scripts/lab/agent.sh
+sh scripts/lab/unraid.sh up                              # a stand-in for Unraid
 PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest
-sh scripts/lab/lab.sh down
+sh scripts/lab/lab.sh down; sh scripts/lab/unraid.sh down
 ```
 
 ### Releasing

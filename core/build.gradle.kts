@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
-// Everything that is said to a Proxmox server, without anything of Android: tested on the desktop.
+// Everything that is said to a server, without anything of Android: tested on the desktop.
 java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21

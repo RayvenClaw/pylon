@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import at.linuxio.pylon.api.Product
 import at.linuxio.pylon.data.Theme
 import kotlinx.coroutines.delay
 
@@ -151,12 +152,20 @@ fun TabContent(tab: Tab) = if (tab == Tab.DASHBOARD) Dashboard() else key(shell.
 @Composable
 private fun TabPage(tab: Tab) = when (tab) {
     Tab.DASHBOARD -> Dashboard()
-    Tab.OVERVIEW -> if (shell.backup) BackupOverview() else Overview()
+    Tab.OVERVIEW -> when (shell.server?.product) {
+        Product.BACKUP -> BackupOverview()
+        Product.UNRAID -> UnraidOverview()
+        else -> Overview()
+    }
     Tab.GUESTS -> Guests()
     Tab.NODES -> Nodes()
     Tab.STORES -> Datastores()
     Tab.JOBS -> Jobs()
     Tab.TASKS -> Tasks()
+    Tab.DOCKER -> Containers()
+    Tab.MACHINES -> Machines()
+    Tab.ARRAY -> ArrayPage()
+    Tab.NOTICES -> Notices()
 }
 
 /** The lower end of a page goes over into the ground: more of it lies below. */
@@ -193,6 +202,10 @@ private fun TabBar(nav: Nav) = Row(
             Tab.STORES -> Icons.Disk
             Tab.JOBS -> Icons.Clock
             Tab.TASKS -> Icons.List
+            Tab.DOCKER -> Icons.Cube
+            Tab.MACHINES -> Icons.Monitor
+            Tab.ARRAY -> Icons.Disk
+            Tab.NOTICES -> Icons.Bell
         },
         tab, nav, place,
     )
@@ -210,6 +223,12 @@ private fun TabBar(nav: Nav) = Row(
         add()
         tab(Tab.JOBS)
         tab(Tab.TASKS)
+    } else if (shell.unraid) {
+        // nothing can be made anew through its API
+        tab(Tab.DOCKER)
+        tab(Tab.MACHINES)
+        tab(Tab.ARRAY)
+        tab(Tab.NOTICES)
     } else {
         tab(Tab.GUESTS)
         add()
@@ -338,7 +357,7 @@ private fun Shell.servers() {
     val settings = app.store.settings.value
     menu(
         "Servers",
-        listOfNotNull(Act("Dashboard", Icons.Layers, "All servers together") { nav.choose(Tab.DASHBOARD) }.takeIf { settings.servers.isNotEmpty() }) + settings.servers.map { s -> Act(s.name, if (s.product == at.linuxio.pylon.api.Product.BACKUP) Icons.Backup else Icons.Server, "${s.host} · ${s.user}") { switchTo(s.id) } } +
+        listOfNotNull(Act("Dashboard", Icons.Layers, "All servers together") { nav.choose(Tab.DASHBOARD) }.takeIf { settings.servers.isNotEmpty() }) + settings.servers.map { s -> Act(s.name, s.product.icon, words(s.host, s.user)) { switchTo(s.id) } } +
             Act("Add a server", Icons.Plus) { go("server/new") { ServerPage(null) } },
         if (nav.top.page.tab == Tab.DASHBOARD) 0 else settings.servers.indexOfFirst { it.id == settings.server?.id } + 1,
     )

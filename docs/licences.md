@@ -38,11 +38,20 @@ Not part of the app and not in this repository; they are downloaded by the build
 - Robolectric (MIT), Roborazzi, AndroidX Test, MockWebServer (Apache-2.0).
 - Gradle, the Android Gradle plugin and the Kotlin compiler (Apache-2.0), and the Android SDK under Google's own terms.
 - The test nodes of `scripts/lab` are downloaded from Debian and Proxmox when they are set up. Nothing of them is shipped.
+- The stand-in for Unraid (`scripts/lab/unraid`) is written for this repository. When it is started it downloads the schema of the
+  [Unraid API](https://github.com/unraid/api) (GPL-2.0-or-later), and graphql, graphql-ws and ws (MIT) for Node.js. Nothing of them is shipped.
 
 ## Proxmox
 
 - No code, pictures or texts of Proxmox are in this repository. The app talks to the documented HTTP API of a server.
 - "Proxmox" is a registered trademark of Proxmox Server Solutions GmbH, used only to say what the app works with.
+  Pylon is not made or endorsed by them.
+
+## Unraid
+
+- No code, pictures or texts of Unraid are in this repository. `core/.../api/Unraid.kt` is written for this app, from the published
+  schema of the API that a server answers with.
+- "Unraid" is a registered trademark of Lime Technology, Inc., used only to say what the app works with.
   Pylon is not made or endorsed by them.
 
 ## Passing the app on
