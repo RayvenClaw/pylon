@@ -9,6 +9,20 @@
 
 Most pages are one of two things: `Shell.list(…)`, a list of `Item`s with menus, or `Shell.form(…)`, a list of questions and what to send. `Shell.act(…)` does something and follows its task. `Unraid.kt` in `core/` asks the GraphQL API of Unraid: a field marked with `?` in a query is left out if the version of the server does not have it. `Unraid.kt` in `ui/` has its pages. Charts are described in `Graphs.kt` and drawn in `Charts.kt`.
 
+## Where to change what
+
+| You want to | Look at |
+|---|---|
+| add a page or a field for guests | `Guest.kt`, `Guests.kt`, `Config.kt` (hardware and options), `Create.kt`, `Actions.kt` (backup, clone, migrate, snapshots) |
+| change what belongs to the whole cluster | `ClusterPages.kt` |
+| change nodes or storages | `Node.kt`, `Storage.kt` |
+| change the Backup Server | `Backup.kt` |
+| add a chart | `Graphs.kt` |
+| announce something new, or show it in the widget | `health` or `unraidHealth` in `Watch.kt`. The dashboard uses the same |
+| change the main pages or the bar below | `Frame.kt`, `Shell.kt` |
+| change a console | `ScreenPage.kt` and `Hands.kt` (fingers), `TerminalPage.kt`, `Keys.kt`; the protocols are in `core/`, `Rfb.kt` and `Console.kt` |
+| change signing in or certificates | `Servers.kt`, and in `core/` `Api.kt` and `Tls.kt` |
+
 ## What must stay true
 
 * Nothing of Proxmox' or Unraid's code, and nothing of another app, is copied. The API is used as its documentation describes it.

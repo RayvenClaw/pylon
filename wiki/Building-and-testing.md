@@ -15,6 +15,10 @@ sh scripts/check.sh
 
 A build signed with your own key cannot be installed over a release, because Android wants the same key. Remove the release first.
 
+`check.sh` runs `:core:test`, `:app:lintDebug` and `:app:testDebugUnitTest`. What needs a test server skips itself. To run a single test: `sh scripts/gradle.sh :app:testDebugUnitTest --tests '*.GraphsTest'`.
+
+The containers take at most five processors; `CPUS=2 sh scripts/check.sh` takes fewer.
+
 ## Tests against real servers
 
 `scripts/lab` sets up two throwaway Proxmox VE nodes as a cluster, and a Backup Server, in QEMU. It needs about 10 GB of disk and 6 GB of memory, and is slow without KVM.
@@ -25,6 +29,16 @@ sh scripts/lab/unraid.sh up
 PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest -Pscreenshots=/src/app/build/shots
 sh scripts/lab/lab.sh down; sh scripts/lab/unraid.sh down
 ```
+
+`-Pscreenshots=` makes a picture of every page in that folder.
+
+| Server | Address | Sign-in |
+|---|---|---|
+| Proxmox VE, node 1 and 2 | `https://127.0.0.1:8106`, `https://127.0.0.1:8206` | `root@pam`, `pylon-lab` |
+| Backup Server | `https://127.0.0.1:8207` | `root@pam`, `pylon-lab` |
+| Stand-in for Unraid, new and old | `https://127.0.0.1:9443`, `https://127.0.0.1:9444` | the key `test-key` |
+
+`sh scripts/lab/lab.sh ssh 1` opens a shell on node 1. The disks are in `/var/tmp/proxapp/lab`, or where `LAB` says.
 
 Unraid needs a USB stick and a licence, so it cannot be set up like that. `scripts/lab/unraid.sh` starts a stand-in instead: it has made-up content, but checks every question against the schema of the real API, in a new and an old version. `--tests '*.UnraidTest'` runs its test alone, which needs nothing else.
 
