@@ -141,6 +141,10 @@ fun ServerPage(old: Server?) {
                 Toggle("Remember the password", keep, hint = "Encrypted with a key of this phone. Without it you are asked for it.") { keep = it }
             }
             error?.let { Notice(it, danger = true) }
+            if (old != null && shell.app.store.shown.servers.firstOrNull()?.id != old.id) Button("Put it first in the list", Modifier.fillMaxWidth(), Icons.Up) {
+                shell.app.store.change { s -> s.copy(servers = s.servers.sortedBy { it.id != old.id }) }
+                shell.say("${old.name} is the first now")
+            }
             if (old != null) Button("Remove from this phone", Modifier.fillMaxWidth(), Icons.Trash, danger = true) {
                 shell.confirm("Remove ${old.name}?", "Only what this app keeps about it is deleted. Nothing changes on the server.", "Remove") {
                     shell.app.store.change { s -> s.copy(servers = s.servers.filter { it.id != old.id }) }

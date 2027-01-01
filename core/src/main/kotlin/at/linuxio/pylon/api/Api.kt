@@ -2,6 +2,7 @@ package at.linuxio.pylon.api
 
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
@@ -143,6 +144,26 @@ class Api(
         val request = request(address, path, emptyList()).post(body.build()).also { sign(it, write = true) }.build()
         val slow = client.newBuilder().writeTimeout(10, TimeUnit.MINUTES).readTimeout(10, TimeUnit.MINUTES).build()
         return slow.newCall(request).execute().use(::read)
+    }
+
+    /** Fetches a file without holding it in memory. What is not a success is an error, as everywhere. */
+    fun download(path: String, params: List<Pair<String, Any?>>, to: OutputStream, progress: (Long) -> Unit = {}) {
+        authorize()
+        val request = request(address, path, params).also { sign(it, write = false) }.build()
+        // the node may have to search for a while before the first byte comes
+        client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) read(response)
+            val from = response.body.byteStream()
+            val buffer = ByteArray(65536)
+            var got = 0L
+            while (true) {
+                val n = from.read(buffer)
+                if (n < 0) break
+                to.write(buffer, 0, n)
+                got += n
+                progress(got)
+            }
+        }
     }
 
     /** A console: the same address, ticket and certificate as everything else. */

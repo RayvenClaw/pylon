@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import at.linuxio.pylon.api.Api
@@ -41,6 +42,8 @@ private fun agent(config: JsonObject) = config.str("agent").let { it.startsWith(
 private fun Shell.inside(guest: Guest) = list(
     "Inside ${guest.label}", "inside/${guest.vmid}", "The guest agent says nothing. Is qemu-guest-agent installed and running in the machine?",
     bulk = listOf(
+        Act("Run a command", Icons.Terminal, "As root, and see what it says") { runInside(guest) },
+        Act("Set a password", Icons.Key, "Of a user in the machine") { passwordInside(guest) },
         Act("Free unused blocks (fstrim)", Icons.Disk, "Gives space that was deleted in the machine back to the storage") { act("Trimming ${guest.label}") { it.post("${guest.path}/agent/fstrim"); null } },
     ),
 ) { api ->
@@ -55,6 +58,67 @@ private fun Shell.inside(guest: Guest) = list(
         val total = it.long("total-bytes")
         Item(it.str("mountpoint"), words(it.opt("type"), usage(used, total)), Icons.Disk, share = share(used, total), group = "File systems")
     } + ask("get-users").list.map { Item(it.str("user"), "since ${moment(it.long("login-time"))}", Icons.Users, group = "Signed in") }
+}
+
+private fun Shell.passwordInside(guest: Guest) = form(
+    "Set a password", "Set", "Setting the password",
+    ask = { _ -> listOf(In("username", "User", value = "root", required = true), In("password", "New password", Kind.SECRET, required = true, hint = "At least 5 characters")) },
+) { api, v -> api.post("${guest.path}/agent/set-user-password", "username" to v["username"]!!.trim(), "password" to v["password"]); null }
+
+private fun Shell.runInside(guest: Guest) {
+    question = Question("Run in ${guest.label}", "It runs with all rights in the machine, without a terminal: nothing can be typed while it runs.", "Run", field = "Command", typed = Typed.CODE) { command ->
+        val run = Run(guest, command)
+        go("run/${guest.vmid}/${System.nanoTime()}") { RunPage(run) }
+    }
+}
+
+private class Ran(val code: Long, val out: String, val err: String, val cut: Boolean)
+
+/**
+ * Something that runs once. The agent tells the end only to the first who asks, so what it said is kept here, where it
+ * outlasts the page's asking; and however often the page asks, nothing runs a second time.
+ */
+private class Run(val guest: Guest, val command: String) {
+    private var begun = false
+    private var pid = 0L
+    private var ran: Ran? = null
+
+    @Synchronized
+    fun look(api: Api): Ran? {
+        ran?.let { return it }
+        if (pid == 0L) {
+            if (begun) throw java.io.IOException("It is not known whether the command has run")
+            val windows = runCatching { api.get("${guest.path}/agent/get-osinfo").obj.child("result").str("id") }.getOrDefault("") == "mswindows"
+            val words = if (windows) listOf("powershell.exe", "-NonInteractive", "-Command", command) else listOf("/bin/sh", "-c", command)
+            begun = true
+            pid = api.post("${guest.path}/agent/exec", *words.map { "command" to it }.toTypedArray()).obj.long("pid")
+        }
+        val now = api.get("${guest.path}/agent/exec-status", "pid" to pid).obj
+        if (now.bool("exited")) ran = Ran(now.long("exitcode"), now.str("out-data"), now.str("err-data"), now.bool("out-truncated") || now.bool("err-truncated"))
+        return ran
+    }
+}
+
+/** What a command in the machine says. */
+@Composable
+private fun RunPage(run: Run) {
+    val guest = run.guest
+    val loaded = load("run/${guest.vmid}/${run.command}", every = 1000, keep = false, until = { it.single() != null }) { api -> listOf(run.look(api)) }
+    val ran = loaded.value?.single()
+    Screen(guest.label, loaded) {
+        item {
+            Card(Modifier.padding(horizontal = Sizes.edge)) {
+                Fact("Command", run.command)
+                Fact("Result", if (ran == null) "It runs…" else if (ran.code == 0L) "Done" else "It ended with ${ran.code}")
+            }
+        }
+        if (ran != null) for ((title, text) in listOf("It said" to ran.out, "Errors" to ran.err)) if (text.isNotBlank()) item {
+            Card(Modifier.padding(horizontal = Sizes.edge), title = title) {
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(text.trimEnd(), style = Type.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)) }
+            }
+        }
+        if (ran?.cut == true) item { Muted("It said more than the agent passes on.", Modifier.padding(horizontal = Sizes.pad)) }
+    }
 }
 
 @Composable

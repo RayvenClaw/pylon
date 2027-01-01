@@ -17,7 +17,7 @@ Type with the phone's keyboard. The row above it has the keys a phone lacks: Esc
 | One or two fingers, when zoomed | Move the picture |
 | *Drag with the left button* in the menu | One finger then drags, until you turn it off |
 
-The keyboard is in the title. The menu sends Ctrl+Alt+Del and types the clipboard, which is handy for long passwords. If the machine has a serial port, its terminal is there too.
+The arrows in the title give the **whole screen** to the machine; go back to leave that. The keyboard is in the title too. The menu sends Ctrl+Alt+Del and types the clipboard, which is handy for long passwords. If the machine has a serial port, its terminal is there too.
 
 ## What does not work
 

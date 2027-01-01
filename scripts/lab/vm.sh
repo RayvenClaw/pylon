@@ -10,7 +10,7 @@ for n in 1 2; do
 		-netdev user,id=out,hostfwd=tcp::22${n}0-:22,hostfwd=tcp::8${n}06-:8006,hostfwd=tcp::8${n}07-:8007 \
 		-device virtio-net-pci,netdev=out,mac=52:54:00:00:0$n:01 \
 		-netdev socket,id=lan,$link -device virtio-net-pci,netdev=lan,mac=52:54:00:00:0$n:02 \
-		-serial file:pve$n.console -daemonize -pidfile pve$n.pid
+		-device qemu-xhci -device usb-tablet -serial file:pve$n.console -daemonize -pidfile pve$n.pid
 	sleep 2
 done
 exec sleep infinity

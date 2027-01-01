@@ -132,8 +132,9 @@ fun Shell.backupItem(node: String, storage: String, file: kotlinx.serialization.
     return Item(
         moment(file.long("ctime")), words("${if (container) "CT" else "VM"} $vmid", size(file.long("size")), storage, file.opt("notes")?.trim(), file.child("verification").opt("state")?.let { "verify $it" }),
         Icons.Backup, tag = if (protected) "protected" else null,
-        menu = listOf(
+        menu = listOfNotNull(
             Act("Restore", Icons.Restart) { restore(node, volid, vmid, container) },
+            Act("Single files", Icons.Folder, "Look into it and save files on this phone") { files(node, storage, volid, moment(file.long("ctime"))) }.takeIf { file.str("format").startsWith("pbs") },
             Act(if (protected) "Remove protection" else "Protect", Icons.Shield) { act("Changing the protection") { it.put(at, "protected" to !protected); null } },
             Act("Edit notes", Icons.Edit) {
                 question = Question("Notes", field = "Notes", start = file.str("notes")) { text -> act("Saving the notes") { it.put(at, "notes" to text); null } }

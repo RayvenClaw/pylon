@@ -1,5 +1,5 @@
 #!/bin/sh
-# After data.sh: a ZFS pool on both nodes, and an LVM thin pool and an NFS export on the first, all of them in files.
+# After data.sh: a ZFS pool on both nodes, and an LVM thin pool and an NFS export and an SMB share on the first, all of them in files.
 # For DisksTest. What is there already stays; after a restart of a node it has to be run again.
 #   sh scripts/lab/disks.sh
 set -eu
@@ -16,4 +16,8 @@ vgs labvg >/dev/null 2>&1 || { d=$(losetup -j /var/lib/thin.img | cut -d: -f1); 
 vgchange -q -ay labvg; lvs --noheadings -o lv_name,lv_size labvg'
 one 'set -e; dpkg -s nfs-kernel-server >/dev/null 2>&1 || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -qq -y nfs-kernel-server >/dev/null; }
 mkdir -p /srv/nfs /etc/exports.d; echo "/srv/nfs 10.10.0.0/24(rw,sync,no_subtree_check,no_root_squash)" >/etc/exports.d/lab.exports; systemctl restart nfs-server; exportfs'
+one 'set -e; dpkg -s samba >/dev/null 2>&1 || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -qq -y samba smbclient >/dev/null; }
+mkdir -p /srv/smb; id lab >/dev/null 2>&1 || useradd -M -s /usr/sbin/nologin lab; chown lab /srv/smb
+printf "pylon-lab\npylon-lab\n" | smbpasswd -s -a lab >/dev/null
+printf "[global]\nserver role = standalone server\n[lab]\npath = /srv/smb\nread only = no\nvalid users = lab\n" >/etc/samba/smb.conf; systemctl restart smbd; echo "smb $(systemctl is-active smbd)"'
 echo "lab disks: done"

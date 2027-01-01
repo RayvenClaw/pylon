@@ -169,8 +169,12 @@ class MoreActionsTest : Live() {
             sheet("Take a snapshot of each"); yes("tried"); done()
             rule.waitUntil(120_000) { rows("$at/snapshot").any { it.str("name") == "tried" } && "lock" !in one("$at/config") }
             check(others == rows("cluster/resources", "type" to "vm").filter { it.long("vmid") != 320L }.associate { it.str("vmid") to rows("nodes/${it.str("node")}/${it.str("type")}/${it.str("vmid")}/snapshot").size }) { "others were touched" }
-            rule.onNodeWithContentDescription("Actions for several").performClick(); sheet("Back up"); rule.loaded(); submit("Back up")
-            rule.waitUntil(180_000) { rows("cluster/tasks").any { it.str("type") == "vzdump" && it.str("id") == "320" && it.str("status") == "OK" } }
+            rule.onNodeWithContentDescription("Actions for several").performClick(); sheet("Back up"); rule.loaded()
+            // an earlier run has backed it up too
+            fun backedUp() = rows("cluster/tasks").filter { it.str("type") == "vzdump" && it.str("id") == "320" && it.str("status") == "OK" }.map { it.str("upid") }.toSet()
+            val before = backedUp()
+            submit("Back up")
+            rule.waitUntil(300_000) { (backedUp() - before).isNotEmpty() && "lock" !in one("$at/config") }
             api().delete("$at/snapshot/tried"); rule.waitUntil(120_000) { rows("$at/snapshot").none { it.str("name") == "tried" } }
             for (one in rows("nodes/pve1/storage/local/content", "content" to "backup", "vmid" to 320)) quietly { api().delete("nodes/pve1/storage/local/content/${part(one.str("volid"))}") }
         }
