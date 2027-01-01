@@ -1,0 +1,9 @@
+The terminal emulator in app/src/main/java/com/termux/terminal is taken from Termux
+(https://github.com/termux/termux-app, version 0.118.0, module terminal-emulator), which builds on
+Terminal Emulator for Android (https://github.com/jackpal/Android-Terminal-Emulator),
+Copyright (C) 2007 The Android Open Source Project and contributors.
+
+Both are licensed under the Apache License, Version 2.0 (see apache-2.0.txt).
+
+Changed for Pylon: the parts that run a local process are not included, and
+TerminalSessionClient has only what the emulator itself asks of it.

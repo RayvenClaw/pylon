@@ -1,0 +1,12 @@
+Kotlin
+Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors
+
+The Kotlin standard library is under the Apache License, Version 2.0. Parts of it come from others:
+
+Collections are derived from GWT, (C) 2007-08 Google Inc. Apache License, Version 2.0.
+
+Unsigned numbers are derived from Guava, (C) 2011 The Guava Authors. Apache License, Version 2.0.
+
+Dates and times are derived from ThreeTenBp, (c) 2007-present Stephen Colebourne & Michael Nascimento Santos. BSD 3-Clause License, shown on its own page.
+
+Some mathematics is derived from Boost, (C) Eric Ford & Hubert Holin 2001. Boost Software License 1.0, shown on its own page.
