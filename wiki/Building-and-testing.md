@@ -20,7 +20,7 @@ A build signed with your own key cannot be installed over a release, because And
 `scripts/lab` sets up two throwaway Proxmox VE nodes as a cluster, and a Backup Server, in QEMU. It needs about 10 GB of disk and 6 GB of memory, and is slow without KVM.
 
 ```sh
-sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh
+sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh && sh scripts/lab/agent.sh
 PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest -Pscreenshots=/src/app/build/shots
 sh scripts/lab/lab.sh down
 ```
@@ -30,7 +30,8 @@ sh scripts/lab/lab.sh down
 | `TourTest` | Opens every page and takes its picture. Nothing may be refused |
 | `ActionsTest`, `MoreActionsTest` | Do things through the app's own menus and forms, then ask the server whether they happened |
 | `SwitchTest` | Changes between servers of both kinds, the dashboard, and finding a guest on any of them |
-| `DisksTest` | ZFS, LVM thin, NFS and replication, on disks that are files |
+| `DisksTest` | ZFS, LVM thin, NFS, SMB and replication, on disks that are files |
+| `InsideTest` | The guest agent in a small machine, devices and disks, and single files of a backup |
 | `HandsTest` | What fingers do on the screen of a virtual machine. Needs no server |
 
 They run on the computer, with Robolectric. **Never point a test at a server that is in use:** they create and delete guests, users and storages.

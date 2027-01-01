@@ -3,6 +3,8 @@ package at.linuxio.pylon.ui
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -24,6 +26,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +44,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import at.linuxio.pylon.api.ConsoleTarget
 import at.linuxio.pylon.api.Pipe
 import at.linuxio.pylon.api.Rfb
@@ -200,8 +206,22 @@ fun ScreenPage(guest: Guest) {
         return Offset(next.x.coerceIn(-x, x), next.y.coerceIn(-y, y))
     }
 
+    // only the machine: no title, no keys, none of the phone's bars
+    var whole by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalActivity.current
+    BackHandler(whole) { whole = false }
+    DisposableEffect(whole) {
+        val bars = activity?.window?.takeIf { whole }?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
     Column(Modifier.fillMaxSize()) {
-        TopBar("${guest.vmid} ${guest.name}", { shell.nav.back() }) {
+        if (!whole) TopBar("${guest.vmid} ${guest.name}", { shell.nav.back() }) {
+            IconButton(Icons.Enlarge, "Whole screen") {
+                whole = true
+                shell.say("Go back to leave the whole screen")
+            }
             IconButton(Icons.Keyboard, "Keyboard") { keys?.toggle() }
             IconButton(Icons.More, "Console actions") {
                 shell.menu(
@@ -254,7 +274,7 @@ fun ScreenPage(guest: Guest) {
                 }
             }
         }
-        KeyRow(
+        if (!whole) KeyRow(
             remote.ctrl, remote.alt, { remote.ctrl = !remote.ctrl }, { remote.alt = !remote.alt }, { remote.key(it, null) },
         )
     }

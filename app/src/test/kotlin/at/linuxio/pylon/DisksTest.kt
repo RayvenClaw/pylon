@@ -20,12 +20,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** ZFS, LVM and NFS, which scripts/lab/disks.sh sets up in files, and what only works with them: replication. Guest 340. */
+/** ZFS, LVM, NFS and SMB, which scripts/lab/disks.sh sets up in files, and what only works with them: replication. Guest 340. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 @Config(application = TestApp::class)
 class DisksTest : Live() {
-    private val names = listOf("disk-zfs", "disk-lvm", "disk-nfs")
+    private val names = listOf("disk-zfs", "disk-lvm", "disk-nfs", "disk-smb")
 
     private fun where() = rows("cluster/resources", "type" to "vm").firstOrNull { it.long("vmid") == 340L }?.str("node")
     private fun guest() = Guest(where()!!, "lxc", 340, "mover")
@@ -43,7 +43,7 @@ class DisksTest : Live() {
                 runCatching { api().delete("nodes/$node/storage/$name/content/${part(copy.str("volid"))}") }
                 rule.waitUntil(60_000) { rows("nodes/$node/storage/$name/content").none { it.str("volid") == copy.str("volid") } }
             }
-            if (name == "disk-nfs") for (file in rows("nodes/pve1/storage/$name/content")) runCatching { api().delete("nodes/pve1/storage/$name/content/${part(file.str("volid"))}") }
+            if (name == "disk-nfs" || name == "disk-smb") for (file in rows("nodes/pve1/storage/$name/content")) runCatching { api().delete("nodes/pve1/storage/$name/content/${part(file.str("volid"))}") }
             api().delete("storage/$name")
         }
     }
@@ -59,10 +59,11 @@ class DisksTest : Live() {
         start()
         add(8106, "Lab", false)
         clean()
-        step("add ZFS, LVM thin and NFS") {
+        step("add ZFS, LVM thin, NFS and SMB") {
             storage("ZFS pool", "disk-zfs") { type("Pool", "tank") }
             storage("LVM thin pool", "disk-lvm") { type("Volume group", "labvg"); type("Thin pool", "thin"); type("Only on these nodes", "pve1") }
             storage("NFS", "disk-nfs") { type("Server", "10.10.0.1"); type("Export", "/srv/nfs") }
+            storage("SMB", "disk-smb") { type("Server", "10.10.0.1"); type("Share", "lab"); type("User", "lab"); type("Password", "pylon-lab") }
         }
         step("what the node has") {
             for ((page, has) in listOf("ZFS pools" to "tank", "LVM volume groups" to "labvg", "LVM thin pools" to "thin")) {
@@ -86,9 +87,9 @@ class DisksTest : Live() {
             check("cores" !in config()) { "it is as it was after" }
             row("before", "Delete"); yes(); done()
         }
-        step("back up to NFS") {
-            open { backupNow("pve1", 340, "mover") }; pick("Storage", "disk-nfs"); pick("Mode", "Stop"); submit("Back up")
-            check(rows("nodes/pve1/storage/disk-nfs/content", "content" to "backup").any { it.long("vmid") == 340L })
+        for (share in listOf("disk-nfs", "disk-smb")) step("back up to $share") {
+            open { backupNow("pve1", 340, "mover") }; pick("Storage", share); pick("Mode", "Stop"); submit("Back up")
+            check(rows("nodes/pve1/storage/$share/content", "content" to "backup").any { it.long("vmid") == 340L })
         }
         step("replicate to the other node") {
             open { replication() }; rule.onNodeWithContentDescription("Add a job").performClick(); rule.loaded()

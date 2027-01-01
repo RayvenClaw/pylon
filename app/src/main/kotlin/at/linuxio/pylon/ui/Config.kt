@@ -2,7 +2,9 @@ package at.linuxio.pylon.ui
 
 import at.linuxio.pylon.api.Api
 import at.linuxio.pylon.api.list
+import at.linuxio.pylon.api.long
 import at.linuxio.pylon.api.obj
+import at.linuxio.pylon.api.opt
 import at.linuxio.pylon.api.str
 import at.linuxio.pylon.api.text
 
@@ -21,6 +23,7 @@ fun joined(parts: Map<String, String>): String = parts.entries.joinToString(",")
 
 private val disk = Regex("(scsi|virtio|sata|ide|efidisk|tpmstate|unused)\\d+|rootfs|mp\\d+")
 private val nic = Regex("net\\d+")
+private val device = Regex("(usb|hostpci|serial)\\d+")
 private fun config(api: Api, guest: Guest) = api.get("${guest.path}/config").obj.mapValues { it.value.text.orEmpty() }
 
 /** Keys whose change waits for the next start. */
@@ -52,6 +55,9 @@ fun Shell.hardware(guest: Guest) = list(
         Act("Add a disk", Icons.Disk) { addDisk(guest) },
         Act("Add a network card", Icons.Network) { editNic(guest, null, "") },
         Act("Cloud-init", Icons.Gear, "Name, keys and addresses for images that set themselves up") { cloudInit(guest) }.takeIf { guest.vm },
+        Act("Pass a USB device through", Icons.Key, "Plugged into the node") { addUsb(guest) }.takeIf { guest.vm },
+        Act("Pass a PCI device through", Icons.Cpu, "Such as a graphics or network card") { addPci(guest) }.takeIf { guest.vm },
+        Act("Add a serial port", Icons.Terminal, "For the serial terminal") { addSerial(guest) }.takeIf { guest.vm },
         Act("Add a CD drive", Icons.Disc) { editCd(guest, "ide2", "none") }.takeIf { guest.vm },
     ),
 ) { api ->
@@ -84,6 +90,7 @@ fun Shell.hardware(guest: Guest) = list(
             key, key, value.split(',').joinToString(", "), if (cd) Icons.Disc else Icons.Disk, "Disks",
             menu = listOfNotNull(
                 Act("Change the disc", Icons.Disc) { editCd(guest, key, file) }.takeIf { cd && "cloudinit" !in value },
+                Act("Options", Icons.Gear, "Cache, discard, backup") { diskOptions(guest, key) }.takeIf { !cd && !unused && !key.startsWith("efi") && !key.startsWith("tpm") },
                 Act("Make larger", Icons.Plus) { resize(guest, key) }.takeIf { !cd && !unused },
                 Act("Move to another storage", Icons.Move) { move(guest, key) }.takeIf { !cd && !unused && !key.startsWith("efi") },
                 Act(if (unused) "Delete the disk" else if (cd) "Remove the drive" else "Detach", Icons.Trash, danger = true) {
@@ -99,8 +106,90 @@ fun Shell.hardware(guest: Guest) = list(
             menu = listOf(Act("Change", Icons.Edit) { editNic(guest, key, value) }, Act("Remove", Icons.Trash, danger = true) { remove(guest, key, key) }),
         )
     }
-    base + disks + nics
+    val devices = config.filterKeys { device.matches(it) }.toSortedMap().map { (key, value) ->
+        item(
+            key, key, value.split(',').joinToString(", "), if (key.startsWith("usb")) Icons.Key else if (key.startsWith("serial")) Icons.Terminal else Icons.Cpu, "Devices",
+            menu = listOf(Act("Remove", Icons.Trash, danger = true) { remove(guest, key, key) }),
+        )
+    }
+    base + disks + nics + devices
 }
+
+/** How a disk is treated. What is not asked about stays as it was, and what is as Proxmox would have it is not named. */
+private fun Shell.diskOptions(guest: Guest, key: String) = form(
+    "Options of $key", "Save", note = "Some of it counts after the next start.",
+    ask = { api ->
+        val old = parts(config(api, guest)[key].orEmpty())
+        val scsi = key.startsWith("scsi")
+        if (guest.vm) listOfNotNull(
+            choice("cache", "Cache", old["cache"].orEmpty(), "" to "Default (none)", "writeback" to "Write back: fast, less safe", "writethrough" to "Write through", "directsync" to "Direct sync", "unsafe" to "Write back, unsafe"),
+            switch("discard", "Discard", old["discard"] == "on", "Gives space that was deleted in the machine back to the storage"),
+            switch("ssd", "Show it as an SSD", old["ssd"] == "1").takeIf { !key.startsWith("virtio") },
+            switch("iothread", "A thread of its own", old["iothread"] == "1", "Faster, with the VirtIO SCSI single controller").takeIf { scsi || key.startsWith("virtio") },
+            switch("backup", "Part of backups", old["backup"] != "0"),
+            switch("replicate", "Part of replication", old["replicate"] != "0"),
+        ) else listOfNotNull(
+            switch("backup", "Part of backups", old["backup"] == "1").takeIf { key != "rootfs" },
+            switch("replicate", "Part of replication", old["replicate"] != "0"),
+            switch("ro", "Read only", old["ro"] == "1").takeIf { key != "rootfs" },
+        )
+    },
+) { api, v ->
+    val next = parts(config(api, guest)[key] ?: throw java.io.IOException("$key is not there any more"))
+    fun put(name: String, value: String?) = if (value == null) next.remove(name) else next.put(name, value)
+    if ("cache" in v) put("cache", v.opt("cache"))
+    if ("discard" in v) put("discard", "on".takeIf { v.on("discard") })
+    for (name in listOf("ssd", "iothread", "ro")) if (name in v) put(name, "1".takeIf { v.on(name) })
+    // on for the disks of machines, off for the mount points of containers
+    if ("backup" in v) put("backup", if (guest.vm) "0".takeIf { !v.on("backup") } else "1".takeIf { v.on("backup") })
+    if ("replicate" in v) put("replicate", "0".takeIf { !v.on("replicate") })
+    api.put("${guest.path}/config", key to joined(next))
+    null
+}
+
+private const val BOUND = "The guest then runs only on this node, and cannot be moved while it runs. Only root@pam may do this."
+
+private fun free(api: Api, guest: Guest, name: String, count: Int): String {
+    val used = config(api, guest).keys
+    return (0 until count).map { "$name$it" }.firstOrNull { it !in used } ?: throw java.io.IOException("There is no place for another one")
+}
+
+private fun Shell.addUsb(guest: Guest) = form(
+    "Pass a USB device through", "Add", note = BOUND,
+    ask = { api ->
+        // hubs are not things that somebody has plugged in
+        val all = api.get("nodes/${guest.node}/hardware/usb").list.filter { it.long("class") != 9L }.map { usb ->
+            val id = "${usb.str("vendid").removePrefix("0x")}:${usb.str("prodid").removePrefix("0x")}"
+            Choice(id, words(listOfNotNull(usb.opt("manufacturer"), usb.opt("product")).joinToString(" ").ifEmpty { null }, id))
+        }.distinctBy { it.value }
+        if (all.isEmpty()) throw java.io.IOException("No USB device is plugged into ${guest.node}")
+        listOf(In("host", "Device", Kind.CHOICE, required = true, choices = all), switch("usb3", "USB 3", false))
+    },
+) { api, v ->
+    api.put("${guest.path}/config", free(api, guest, "usb", 5) to "host=${v["host"]}" + if (v.on("usb3")) ",usb3=1" else "")
+    null
+}
+
+private fun Shell.addPci(guest: Guest) = form(
+    "Pass a PCI device through", "Add", note = "$BOUND IOMMU has to be turned on in the node's firmware and kernel.",
+    ask = { api ->
+        val express = "q35" in config(api, guest)["machine"].orEmpty()
+        val all = api.get("nodes/${guest.node}/hardware/pci").list.map { Choice(it.str("id"), words(it.opt("device_name") ?: it.opt("device"), it.opt("vendor_name"), it.str("id"), it.opt("iommugroup")?.takeIf { g -> g != "-1" }?.let { g -> "group $g" })) }
+        if (all.isEmpty()) throw java.io.IOException("${guest.node} has no PCI device to give away")
+        listOf(
+            In("id", "Device", Kind.CHOICE, required = true, choices = all),
+            switch("all", "All of its functions", false, "Such as the sound of a graphics card"),
+            switch("pcie", "As PCI Express", express) { express },
+            switch("gpu", "It is the main graphics card", false),
+        )
+    },
+) { api, v ->
+    val id = v["id"]!!.let { if (v.on("all")) it.substringBeforeLast('.') else it }
+    api.put("${guest.path}/config", free(api, guest, "hostpci", 16) to id + (if (v.on("pcie")) ",pcie=1" else "") + if (v.on("gpu")) ",x-vga=1" else "")
+    null
+}
+
+private fun Shell.addSerial(guest: Guest) = act("Adding a serial port") { api -> api.put("${guest.path}/config", free(api, guest, "serial", 4) to "socket"); null }
 
 private fun Shell.resize(guest: Guest, key: String) {
     question = Question("Make $key larger", "A disk cannot be made smaller again.", "Resize", field = "Add how many GiB", typed = Typed.NUMBER) { more ->

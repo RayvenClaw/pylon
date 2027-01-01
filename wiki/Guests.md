@@ -20,6 +20,12 @@ Memory, cores, disks, network cards, CD drives, the order of booting, notes, tag
 
 A disk can be made larger, never smaller. *Detach* keeps it as *unused*; deleting it there destroys the data.
 
+*Options* in the menu of a disk sets its cache, discard, SSD and whether backups take it along.
+
+**Devices of the node** can be handed to a virtual machine with the plus: a USB device that is plugged in, or a PCI device such as a graphics card. Proxmox lets only `root@pam`, signed in with a password, do that. For PCI, IOMMU must be turned on in the node's firmware. Such a guest stays on its node.
+
+A **serial port** is added there too. It gives the machine a terminal beside its screen, if the system in it uses one.
+
 ## Snapshots, clones, moving
 
 * **Snapshots** keep the state of the disks, and of the memory if you want. Rolling back loses everything since. Not every storage can do it.
@@ -33,4 +39,7 @@ Images that set themselves up read from a small drive who may sign in and which 
 
 ## Inside
 
-If the guest agent is installed in a virtual machine and turned on under *Options*, **Inside** shows its system, file systems and who is signed in, and can free unused blocks.
+If the guest agent is installed in a virtual machine and turned on under *Options*, **Inside** shows its system, file systems and who is signed in, and can free unused blocks. Its dots also:
+
+* **Run a command** and show what it said. It runs with all rights, and cannot be typed to. On Windows it is PowerShell.
+* **Set a password** of a user in the machine, when nobody knows the old one.

@@ -30,6 +30,8 @@ What the user may not do, the app cannot do either. To only look, the role `PVEA
 
 Tap the name at the top of a main page to change to another one, to add one, or to go to the [dashboard](Overview-and-graphs#dashboard), which shows all of them together.
 
+The first in that list is the one you want most often: open a server in the settings, and choose *Put it first in the list*.
+
 Of a cluster the app remembers the other nodes. If the one you entered does not answer, it turns to them.
 
 Next: [Dashboard, overview and graphs](Overview-and-graphs)

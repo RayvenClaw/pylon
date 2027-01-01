@@ -18,9 +18,10 @@ Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademar
 - Overview of the load, the busiest guests, what runs, and what failed. Guests with search and filters, and actions on many at once.
 - Charts of nodes, guests, storages and the whole cluster, from live to a year, with limits, peaks, and when a storage will be full.
 - Virtual machines and containers: start, shut down, stop, reboot, pause, hibernate, reset. Create, clone, migrate,
-  turn into a template, delete. Hardware, options, disks, network cards, cloud-init, what the guest agent knows.
+  turn into a template, delete. Hardware, options, disks, network cards, cloud-init, and USB
+  and PCI devices of the node. Through the guest agent: what it knows, running a command, setting a password.
 - Consoles inside the app: the screen of a machine (VNC) and terminals of containers, serial ports and nodes.
-- Snapshots, backups, restore, backup jobs, and which guests no job backs up.
+- Snapshots, backups, restore, single files out of a backup, backup jobs, and which guests no job backs up.
 - Nodes: updates, services, disks with SMART, ZFS and LVM, network bridges, firewall, system log, wake-on-LAN.
 - Storage: add one (folder, NFS, SMB, Backup Server, LVM thin, ZFS), content, upload, download from a URL, container templates.
 - High availability with its rules, replication, users, API tokens, permissions, pools, cluster log, Ceph status. Firewall with security groups,
@@ -49,12 +50,13 @@ datastores; the web interface does those.
 
 The automatic tests run against Proxmox VE 9.3 (two nodes in a cluster) and a Proxmox Backup Server, all of them throwaway
 machines: every page is opened, and most actions are done through the app's own forms
-(`TourTest`, `ActionsTest`, `MoreActionsTest`, `DisksTest` and `SwitchTest` in `app/src/test`), also with ZFS, LVM thin, NFS and
-replication. What fingers do on the screen of a virtual machine has a test of its own. Signing in, the console, the app lock,
-the widget and the notifications were tried by hand in an Android 14 emulator.
+(`TourTest`, `ActionsTest`, `MoreActionsTest`, `DisksTest`, `InsideTest` and `SwitchTest` in `app/src/test`), also with ZFS, LVM thin, NFS, SMB,
+replication and the guest agent of a small Linux machine. What fingers do on the screen of a virtual machine has a test of its own. Signing in, the console, the app lock,
+the widget and the notifications were tried by hand in an Android 14 emulator; signing in, the app lock, saving files out of
+a backup and the whole-screen console in an Android 10 one.
 
-**They do not cover:** what the test machines cannot do: Ceph, real disks with SMART, SMB storages, the guest agent, passing
-hardware through, and a node failing over under high availability.
+**They do not cover:** what the test machines cannot do: Ceph, real disks with SMART, starting a
+machine with hardware passed through, Windows machines, single files out of the backup of a virtual machine (those of containers are tested), and a node failing over under high availability.
 
 Take care with it the first time, as with any tool that can delete your machines.
 
@@ -76,7 +78,7 @@ KEY=~/pylon-key sh scripts/build-apk.sh 1.2.0          # the signed APK
 For the tests against real servers, `scripts/lab` sets them up in QEMU (about 10 GB of disk; slow without KVM):
 
 ```sh
-sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh
+sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh && sh scripts/lab/agent.sh
 PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest
 sh scripts/lab/lab.sh down
 ```
