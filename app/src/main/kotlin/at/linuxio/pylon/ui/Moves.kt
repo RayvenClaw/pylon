@@ -302,6 +302,13 @@ private fun DialogBars(dark: Boolean) {
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         window.setDimAmount(0f)
         window.setWindowAnimations(0)
+        // before Android 15 a dialog has black bars of its own
+        @Suppress("DEPRECATION")
+        if (android.os.Build.VERSION.SDK_INT < 35) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        }
         WindowCompat.getInsetsController(window, view).run {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark

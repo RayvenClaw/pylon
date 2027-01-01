@@ -54,10 +54,10 @@ class Loaded<T : Any> {
 
 /**
  * Asks the server, and again when something was done, and every [every] milliseconds while the page is looked at. What
- * was there last stays until the new has come.
+ * was there last stays until the new has come. What is over does not change any more: [until] says when.
  */
 @Composable
-fun <T : Any> load(key: String, every: Long = 0, keep: Boolean = true, get: (Api) -> T): Loaded<T> {
+fun <T : Any> load(key: String, every: Long = 0, keep: Boolean = true, until: (T) -> Boolean = { false }, get: (Api) -> T): Loaded<T> {
     val shell = shell
     val server = shell.server
     val full = "${server?.id}/$key"
@@ -83,7 +83,7 @@ fun <T : Any> load(key: String, every: Long = 0, keep: Boolean = true, get: (Api
                 }
                 delay(every)
                 // what is missing has to be given first: asking on would only lock the account
-            } while (every > 0 && loaded.error.let { it == null || shell.needs(it) == null })
+            } while (every > 0 && !(loaded.error == null && loaded.value?.let(until) == true) && loaded.error.let { it == null || shell.needs(it) == null })
         }
     }
     // asked for once by itself; after that there is a button

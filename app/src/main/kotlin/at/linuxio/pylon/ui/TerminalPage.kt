@@ -61,7 +61,9 @@ fun Shell.terminal(target: ConsoleTarget, title: String, command: String? = null
 /** One terminal: what came from the node, as a screen of characters. Only the main thread touches the emulator. */
 @Stable
 class Session {
-    var connection: Terminal? = null
+    @Volatile var connection: Terminal? = null
+        private set
+    private var closed = false
     var emulator: TerminalEmulator? = null
         private set
     /** Counts up when there is something new to draw. */
@@ -78,6 +80,12 @@ class Session {
     var alt by mutableStateOf(false)
     /** Writing to the network does not happen on the thread that draws. */
     private val out = Executors.newSingleThreadExecutor()
+
+    /** Whoever left while it was being opened does not want it any more, and it must not stay open. */
+    @Synchronized
+    fun take(opened: Terminal) {
+        if (closed) opened.close() else connection = opened
+    }
 
     fun send(bytes: ByteArray) {
         val to = connection ?: return
@@ -177,7 +185,9 @@ class Session {
         emulator?.paste(text)
     }
 
+    @Synchronized
     fun close() {
+        closed = true
         val to = connection
         connection = null
         if (!out.isShutdown) {
@@ -208,8 +218,7 @@ fun TerminalPage(target: ConsoleTarget, title: String, command: String?) {
     LaunchedEffect(session) {
         val server = shell.server ?: return@LaunchedEffect
         try {
-            val connection = withContext(Dispatchers.IO) { shell.app.hub.api(server.id).terminal(target, command) }
-            session.connection = connection
+            val connection = withContext(Dispatchers.IO) { shell.app.hub.api(server.id).terminal(target, command).also(session::take) }
             session.state = null
             session.tell()
             val buffer = ByteArray(8192)

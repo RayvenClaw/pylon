@@ -69,7 +69,9 @@ private fun Shell.learn(api: Api) {
     val server = server ?: return
     val status = api.get("cluster/status").list.filter { it.str("type") == "node" }
     if (status.size < 2) return
-    val nodes = status.mapNotNull { node -> node.opt("ip")?.let { at.linuxio.pylon.data.Node(it, api.address.port) } }
+    // a proxy in front of the cluster has a port of its own, which the nodes do not listen on
+    val port = api.address.port.takeIf { it != 443 } ?: server.product.port
+    val nodes = status.mapNotNull { node -> node.opt("ip")?.let { at.linuxio.pylon.data.Node(it, port) } }
     if (nodes == server.nodes) return
     // each node signs with its own certificate; the one that is asked, and trusted, says which
     val prints = if (server.pins.isEmpty()) emptyList() else status.flatMap { node ->

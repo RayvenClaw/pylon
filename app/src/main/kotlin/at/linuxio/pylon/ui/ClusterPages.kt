@@ -1,6 +1,7 @@
 package at.linuxio.pylon.ui
 
 import at.linuxio.pylon.api.Api
+import at.linuxio.pylon.api.ApiError
 import at.linuxio.pylon.api.bool
 import at.linuxio.pylon.api.child
 import at.linuxio.pylon.api.list
@@ -20,6 +21,10 @@ fun Shell.firewall(path: String, title: String) = list(
     bulk = listOfNotNull(
         Act("Firewall settings", Icons.Gear) { firewallOptions(path) },
         Act("Insert a security group", Icons.Folder) { insertGroup(path) },
+        // the datacenter itself keeps none
+        Act("Log", Icons.Doc, "What was let in or turned away, if its rules are logged") {
+            go("log/$path") { LogPage("Firewall log", "log/$path") { api -> api.get("$path/log", "limit" to 500, "since" to System.currentTimeMillis() / 1000 - 3 * 86400).list.map { it.str("t") } } }
+        }.takeIf { path != "cluster/firewall" },
         Act("Security groups", Icons.Folder, "Rules to use in many places") { groups() }.takeIf { path == "cluster/firewall" },
         Act("IP sets", Icons.List, "Addresses under one name") { ipSets(path) }.takeIf { !path.startsWith("nodes/") || path.count { it == '/' } > 2 },
         Act("Aliases", Icons.Edit, "Names for addresses") { aliases(path) }.takeIf { !path.startsWith("nodes/") || path.count { it == '/' } > 2 },
@@ -35,7 +40,8 @@ fun Shell.firewall(path: String, title: String) = list(
 
 /** The rules that lie under [all]: of the datacenter, a node, a guest or a security group. */
 private fun Shell.rules(api: Api, all: String): List<Item> =
-    api.get(all).list.map { rule ->
+    api.get(all).list.let { rules -> rules.map { rule ->
+        val pos = rule.long("pos")
         val at = "$all/${rule.long("pos")}"
         val enabled = rule.bool("enable")
         val group = rule.str("type") == "group"
@@ -49,10 +55,13 @@ private fun Shell.rules(api: Api, all: String): List<Item> =
             menu = listOfNotNull(
                 Act(if (enabled) "Turn off" else "Turn on", Icons.Power) { act("Changing the rule") { it.put(at, "enable" to !enabled); null } },
                 Act("Change", Icons.Edit) { editRule(all, rule) }.takeIf { !group },
+                // the first that fits decides; it is put before the one that is named
+                Act("Move up", Icons.Up) { act("Moving the rule") { it.put(at, "moveto" to pos - 1); null } }.takeIf { pos > 0 },
+                Act("Move down", Icons.Down) { act("Moving the rule") { it.put(at, "moveto" to pos + 2); null } }.takeIf { pos < rules.size - 1 },
                 Act("Delete", Icons.Trash, danger = true) { confirm("Delete this rule?", "", "Delete") { act("Deleting the rule") { it.delete(at); null } } },
             ),
         )
-    }
+    } }
 
 private fun Shell.insertGroup(path: String) = form(
     "Insert a security group", "Insert", note = "Its rules then count here too.",
@@ -174,6 +183,7 @@ private fun Shell.editRule(path: String, old: JsonObject?) = form(
             In("macro", "Macro", value = now("macro"), hint = "e.g. SSH, HTTP, Ping; instead of protocol and port"),
             In("proto", "Protocol", value = now("proto"), hint = "tcp, udp, icmp, …"),
             In("dport", "Destination port", value = now("dport")),
+            In("sport", "Source port", value = now("sport")),
             In("source", "Source", value = now("source"), hint = "Address, network or +set"),
             In("dest", "Destination", value = now("dest")),
             In("iface", "Interface", value = now("iface")),
@@ -182,11 +192,11 @@ private fun Shell.editRule(path: String, old: JsonObject?) = form(
         )
     },
 ) { api, v ->
-    val values = listOf("type", "action", "macro", "proto", "dport", "source", "dest", "iface", "comment").map { it to v.opt(it) }.toTypedArray()
+    val values = listOf("type", "action", "macro", "proto", "dport", "sport", "source", "dest", "iface", "comment").map { it to v.opt(it) }.toTypedArray()
     if (old == null) api.post(path, *values, "enable" to v.on("enable"))
     else {
         // what was emptied has to be named to go away
-        val gone = listOf("macro", "proto", "dport", "source", "dest", "iface", "comment").filter { v.opt(it) == null && old.opt(it) != null }
+        val gone = listOf("macro", "proto", "dport", "sport", "source", "dest", "iface", "comment").filter { v.opt(it) == null && old.opt(it) != null }
         api.put("$path/${old.long("pos")}", *values, "enable" to v.on("enable"), "delete" to gone.joinToString(",").ifEmpty { null })
     }
     null
@@ -213,6 +223,7 @@ private fun Shell.firewallOptions(path: String) = form(
 fun Shell.ha() = list(
     "High availability", "ha", "No guest is managed yet.",
     add = listOf(Act("Add a guest", Icons.Plus) { addToHa("vm:") }),
+    bulk = listOf(Act("Rules", Icons.List, "Which nodes guests run on, and which together") { haRules() }),
     every = 8000,
 ) { api ->
     val configured = api.get("cluster/ha/resources").list
@@ -248,6 +259,68 @@ fun Shell.ha() = list(
             ),
         )
     }
+}
+
+/** Since Proxmox VE 9, in place of the groups. */
+private fun Shell.haRules() = list(
+    "Rules", "haRules", "No rule yet. Rules say on which nodes guests run, and whether together or apart.",
+    add = listOf(
+        Act("Prefer nodes", Icons.Server, "Guests run on chosen nodes") { editHaRule("node-affinity", null) },
+        Act("Together or apart", Icons.Monitor, "Guests run on the same node, or never on the same") { editHaRule("resource-affinity", null) },
+    ),
+) { api ->
+    val rules = try {
+        api.get("cluster/ha/rules").list
+    } catch (e: ApiError) {
+        throw if (e.status == 501 || e.status == 404) java.io.IOException("Rules are there since Proxmox VE 9") else e
+    }
+    rules.map { rule ->
+        val name = rule.str("rule")
+        val at = "cluster/ha/rules/${part(name)}"
+        val nodes = rule.str("type") == "node-affinity"
+        val apart = rule.str("affinity") == "negative"
+        val off = rule.bool("disable")
+        val which = rule.str("resources").replace(",", ", ")
+        Item(
+            name,
+            words(
+                which, if (nodes) "${if (rule.bool("strict")) "only" else "rather"} ${if (apart) "not on" else "on"} ${rule.str("nodes").replace(",", ", ")}" else if (apart) "never on the same node" else "on the same node",
+                rule.opt("comment")?.trim(),
+            ),
+            if (nodes) Icons.Server else Icons.Monitor, if (off) Tone.OFF else Tone.PLAIN, tag = if (off) "off" else null,
+            menu = listOf(
+                Act("Change", Icons.Edit) { editHaRule(rule.str("type"), rule) },
+                Act(if (off) "Turn on" else "Turn off", Icons.Power) { act("Changing $name") { if (off) it.put(at, "type" to rule.str("type"), "delete" to "disable") else it.put(at, "type" to rule.str("type"), "disable" to true); null } },
+                Act("Delete", Icons.Trash, danger = true) { confirm("Delete the rule $name?", "", "Delete") { act("Deleting $name") { it.delete(at); null } } },
+            ),
+        )
+    }
+}
+
+private fun Shell.editHaRule(type: String, old: JsonObject?) = form(
+    old?.let { "Rule ${it.str("rule")}" } ?: if (type == "node-affinity") "Prefer nodes" else "Together or apart", "Save",
+    ask = { api ->
+        val known = api.get("cluster/ha/resources").list.joinToString(", ") { it.str("sid") }
+        listOfNotNull(
+            In("rule", "Name", required = true, hint = "Letters, digits, - and _").takeIf { old == null },
+            In("resources", "Guests", value = old?.str("resources").orEmpty(), required = true, hint = if (known.isEmpty()) "No guest is managed yet; add them first" else "Separated by commas. There are $known"),
+        ) + (
+            if (type == "node-affinity") listOf(
+                In("nodes", "Nodes", value = old?.str("nodes").orEmpty(), required = true, hint = "Separated by commas; the higher number is taken first, e.g. pve1:2,pve2:1"),
+                switch("strict", "Nowhere else", old?.bool("strict") ?: false, "Without it they move to other nodes if none of these is there"),
+            ) else listOf(
+                choice("affinity", "They run", old?.opt("affinity") ?: "negative", "negative" to "On different nodes", "positive" to "On the same node"),
+            )
+            ) + In("comment", "Comment", value = old?.str("comment")?.trim().orEmpty())
+    },
+) { api, v ->
+    fun tidy(text: String?) = text?.split(',', ' ', '\n')?.filter { it.isNotBlank() }?.joinToString(",")
+    val values = arrayOf(
+        "type" to type, "resources" to tidy(v["resources"]), "nodes" to tidy(v["nodes"]), "strict" to v["strict"]?.let { it == "1" }, "affinity" to v["affinity"], "comment" to v.opt("comment"),
+    )
+    if (old == null) api.post("cluster/ha/rules", "rule" to v["rule"]!!.trim(), *values)
+    else api.put("cluster/ha/rules/${part(old.str("rule"))}", *values, "delete" to "comment".takeIf { v.opt("comment") == null && old.opt("comment") != null })
+    null
 }
 
 fun Shell.backupJobs() = list(
@@ -293,8 +366,9 @@ fun Shell.editBackupJob(old: JsonObject?) = form(
         listOf(
             In("storage", "Storage", Kind.CHOICE, old?.str("storage").orEmpty(), required = true, from = { a, _ -> storages(a, first, "backup") }),
             In("schedule", "Schedule", value = old?.str("schedule") ?: "21:00", required = true, hint = "e.g. 21:00, mon..fri 02:00, */6:00"),
-            choice("which", "Guests", if (old?.bool("all") == true) "all" else "some", "all" to "All", "some" to "Chosen ones"),
+            choice("which", "Guests", if (old?.bool("all") == true) "all" else if (old?.opt("pool") != null) "pool" else "some", "all" to "All", "some" to "Chosen ones", "pool" to "Those of a pool"),
             In("vmid", "Their IDs", value = old?.str("vmid").orEmpty(), hint = "e.g. 100,101", required = true, shown = { it["which"] == "some" }),
+            In("pool", "Pool", Kind.CHOICE, old?.str("pool").orEmpty(), required = true, choices = api.get("pools").list.map { Choice(it.str("poolid")) }, shown = { it["which"] == "pool" }),
             In("exclude", "Leave out", value = old?.str("exclude").orEmpty(), shown = { it["which"] == "all" }),
             choice("mode", "Mode", old?.opt("mode") ?: "snapshot", "snapshot" to "Snapshot", "suspend" to "Suspend", "stop" to "Stop"),
             choice("compress", "Compression", old?.opt("compress") ?: "zstd", "zstd" to "ZSTD", "gzip" to "GZIP", "lzo" to "LZO", "0" to "None"),
@@ -306,12 +380,12 @@ fun Shell.editBackupJob(old: JsonObject?) = form(
 ) { api, v ->
     val all = v["which"] == "all"
     val values = arrayOf(
-        "storage" to v["storage"], "schedule" to v["schedule"], "all" to all, "vmid" to v.opt("vmid"), "exclude" to v.opt("exclude"),
+        "storage" to v["storage"], "schedule" to v["schedule"], "all" to all.takeIf { it || old != null }, "vmid" to v.opt("vmid"), "pool" to v.opt("pool"), "exclude" to v.opt("exclude"),
         "mode" to v["mode"], "compress" to v["compress"], "prune-backups" to v.opt("prune"), "comment" to v.opt("comment"), "enabled" to v.on("enabled"),
     )
     if (old == null) api.post("cluster/backup", *values)
     else {
-        val gone = listOfNotNull("vmid".takeIf { all }, "exclude".takeIf { v.opt("exclude") == null }, "pool", "comment".takeIf { v.opt("comment") == null }, "prune-backups".takeIf { v.opt("prune") == null })
+        val gone = listOfNotNull("vmid".takeIf { v.opt("vmid") == null }, "exclude".takeIf { v.opt("exclude") == null }, "pool".takeIf { v.opt("pool") == null }, "comment".takeIf { v.opt("comment") == null }, "prune-backups".takeIf { v.opt("prune") == null })
             .filter { old[it] != null }
         api.put("cluster/backup/${old.str("id")}", *values, "delete" to gone.joinToString(",").ifEmpty { null })
     }

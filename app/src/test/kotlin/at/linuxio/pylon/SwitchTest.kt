@@ -1,6 +1,9 @@
 package at.linuxio.pylon
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import at.linuxio.pylon.ui.*
 import org.junit.Test
@@ -65,5 +68,23 @@ class SwitchTest : Live() {
         check(shell.server!!.name == "Vault" && rule.shows("datastore")) { "it does not lead to the server" }
         rule.onNodeWithContentDescription("Dashboard").performClick(); rule.loaded()
         check(rule.shows("All together"))
+    }
+
+    /** A guest is found without knowing on which server it is, and leads to the right one. */
+    @Test fun allGuests() {
+        start()
+        add(8106, "Lab", false)
+        add(8206, "Annex", false)
+        add(8207, "Vault", true)
+        rule.runOnIdle { shell.nav.choose(Tab.DASHBOARD) }
+        rule.waitUntil(60_000) { !rule.shows("Asking…") }
+        rule.loaded()
+        rule.tap("Find a guest"); rule.loaded()
+        check(rule.shows("Lab") && rule.shows("Annex")) { "not grouped by server" }
+        rule.onNode(hasSetTextAction() and hasContentDescription("Search name, ID or tag")).performTextReplacement("web01"); rule.loaded()
+        check(rule.shows("200 web01") && !rule.shows("100 db01")) { "the search does not search" }
+        rule.picture("s01-all-guests")
+        rule.onAllNodes(hasText("200 web01")).onFirst().performClick(); rule.loaded()
+        check(shell.server!!.name == "Lab" && rule.shows("Hardware")) { "it does not lead to the guest" }
     }
 }

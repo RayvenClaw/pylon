@@ -87,6 +87,9 @@ fun SetupPage() = Under("Settings") {
         Toggle("Announce failures", settings.watch, hint = "About every 15 minutes: failed tasks, nodes that went offline, lost quorum, storages that fill up. A server that asks for a second factor can only be looked at with an API token.") { on ->
             if (on && Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else watch(on)
         }
+        if (settings.watch) Toggle("Also servers that do not answer", settings.absent, hint = "After two tries in a row, and when they are back. Only useful if this phone reaches them from everywhere, e.g. over a VPN.") { on ->
+            shell.app.store.change { it.copy(absent = on) }
+        }
         val limits = listOf(80, 85, 90, 95, 101)
         Muted("Call a storage full from")
         Segments(limits.map { if (it > 100) "Never" else "$it %" }, limits.indexOf(settings.full)) { i -> shell.app.store.change { it.copy(full = limits[i]) } }

@@ -2,6 +2,7 @@ package at.linuxio.pylon
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
@@ -17,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,9 +50,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(state)
+        if (state == null) lead(intent)
         setContent {
+            val settings by (application as App).store.settings.collectAsState()
+            // what is shown must not be in the list of recent apps either, from the moment the lock is turned on
+            LaunchedEffect(settings.lock) { if (settings.lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
             if (held.locked) {
-                val settings by (application as App).store.settings.collectAsState()
                 Themed(isSystemInDarkTheme(), settings.hue) {
                     Box(Modifier.fillMaxSize().background(look.bg), Alignment.Center) { Empty(Icons.Lock, "Locked", "", "Unlock", onAction = ::ask) }
                 }
@@ -63,15 +68,29 @@ class MainActivity : ComponentActivity() {
         val lock = (application as App).store.settings.value.lock
         // a moment away, e.g. to copy a code from the authenticator, does not lock
         if (lock && held.left > 0 && SystemClock.elapsedRealtime() - held.left > AWAY) held.locked = true
-        // what is shown must not be in the list of recent apps either
-        if (lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (held.locked) ask()
+        if (lock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Android 10 asks for the PIN on a page of its own, from which this one comes back before the answer does
+        if (held.locked && asking == null) ask()
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) held.left = SystemClock.elapsedRealtime()
-        asking?.cancel()
+        if (Build.VERSION.SDK_INT > 29) {
+            asking?.cancel()
+            asking = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        lead(intent)
+    }
+
+    /** From a notification to the server that it is about. */
+    private fun lead(intent: Intent?) {
+        val id = intent?.getStringExtra(SERVER) ?: return
+        if ((application as App).store.settings.value.servers.any { it.id == id }) held.shell.switchTo(id)
     }
 
     private fun ask() {
@@ -88,14 +107,21 @@ class MainActivity : ComponentActivity() {
             signal, mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    asking = null
                     held.locked = false
                     held.left = 0
+                }
+
+                override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    // one that was called off for the next says so too, and late
+                    if (asking === signal) asking = null
                 }
             },
         )
     }
 
-    private companion object {
-        const val AWAY = 30_000L
+    companion object {
+        const val SERVER = "server"
+        private const val AWAY = 30_000L
     }
 }

@@ -23,7 +23,7 @@ Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademar
 - Snapshots, backups, restore, backup jobs, and which guests no job backs up.
 - Nodes: updates, services, disks with SMART, ZFS and LVM, network bridges, firewall, system log, wake-on-LAN.
 - Storage: add one (folder, NFS, SMB, Backup Server, LVM thin, ZFS), content, upload, download from a URL, container templates.
-- High availability, replication, users, API tokens, permissions, pools, cluster log, Ceph status. Firewall with security groups,
+- High availability with its rules, replication, users, API tokens, permissions, pools, cluster log, Ceph status. Firewall with security groups,
   IP sets and aliases.
 
 **Proxmox Backup Server**
@@ -34,11 +34,12 @@ Not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademar
 **On the phone**
 
 - A dashboard of all servers together: cores, memory, storage and backup space, what is used and what is free, what is wrong.
+  One search for the guests of all of them.
 - Several servers. In a cluster the app turns to another node if the one you entered does not answer.
 - Sign in with a password (with TOTP or a recovery key) or an API token.
 - A server's own certificate is accepted only after you have compared its fingerprint, and then only that one.
 - Passwords and tokens are encrypted with a key of the phone's keystore. App lock with fingerprint or PIN.
-- A widget, and notifications when a node, a guest or a task has trouble or a storage fills up (looked at every 15 minutes).
+- A widget, and notifications when a node, a guest or a task has trouble, a storage fills up, or, if you want, a server is gone (looked at every 15 minutes).
 - Android 10 or newer. Light and dark.
 
 Not in it: Proxmox Mail Gateway, security keys (WebAuthn) as second factor, and setting up a cluster, Ceph, SDN or
@@ -48,11 +49,12 @@ datastores; the web interface does those.
 
 The automatic tests run against Proxmox VE 9.3 (two nodes in a cluster) and a Proxmox Backup Server, all of them throwaway
 machines: every page is opened, and most actions are done through the app's own forms
-(`TourTest`, `ActionsTest`, `MoreActionsTest` and `SwitchTest` in `app/src/test`).
+(`TourTest`, `ActionsTest`, `MoreActionsTest`, `DisksTest` and `SwitchTest` in `app/src/test`), also with ZFS, LVM thin, NFS and
+replication. What fingers do on the screen of a virtual machine has a test of its own. Signing in, the console, the app lock,
+the widget and the notifications were tried by hand in an Android 14 emulator.
 
-**They do not cover:** gestures and typing on the screen of a virtual machine, the app lock, the widget and the
-notifications on a phone; and what the test machines cannot do: ZFS, replication, Ceph, real disks with SMART, NFS, SMB and LVM storages, the
-guest agent, passing hardware through, and a node failing over under high availability.
+**They do not cover:** what the test machines cannot do: Ceph, real disks with SMART, SMB storages, the guest agent, passing
+hardware through, and a node failing over under high availability.
 
 Take care with it the first time, as with any tool that can delete your machines.
 
@@ -74,7 +76,7 @@ KEY=~/pylon-key sh scripts/build-apk.sh 1.2.0          # the signed APK
 For the tests against real servers, `scripts/lab` sets them up in QEMU (about 10 GB of disk; slow without KVM):
 
 ```sh
-sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh
+sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh
 PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest
 sh scripts/lab/lab.sh down
 ```

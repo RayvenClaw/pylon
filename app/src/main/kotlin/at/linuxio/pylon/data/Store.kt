@@ -56,6 +56,8 @@ data class Settings(
     val lock: Boolean = false,
     /** Look every quarter of an hour whether something failed. */
     val watch: Boolean = false,
+    /** Tell also when a server does not answer. Only of use if the phone reaches it from everywhere. */
+    val absent: Boolean = false,
     /** How many percent of a storage are too many; over 100 is never. */
     val full: Int = 90,
 ) {

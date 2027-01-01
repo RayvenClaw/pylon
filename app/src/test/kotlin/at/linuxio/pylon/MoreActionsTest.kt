@@ -1,9 +1,23 @@
 package at.linuxio.pylon
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import at.linuxio.pylon.api.*
+import at.linuxio.pylon.api.bool
+import at.linuxio.pylon.api.list
+import at.linuxio.pylon.api.long
+import at.linuxio.pylon.api.part
 import at.linuxio.pylon.ui.*
+import at.linuxio.pylon.ui.Tab
+import at.linuxio.pylon.ui.editBackupJob
+import at.linuxio.pylon.ui.ha
+import at.linuxio.pylon.ui.options
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -26,6 +40,10 @@ class MoreActionsTest : Live() {
         quietly { api.delete("cluster/firewall/groups/tried") }
         quietly { api.delete("cluster/firewall/ipset/office", "force" to true) }
         quietly { api.delete("cluster/firewall/aliases/printer") }
+        quietly { api.delete("cluster/ha/rules/tried") }
+        quietly { api.delete("cluster/ha/resources/vm:320") }
+        quietly { rows("cluster/backup").filter { it.str("comment") == "tried" }.forEach { api.delete("cluster/backup/${it.str("id")}") } }
+        quietly { api.delete("pools", "poolid" to "tried") }
         for (name in listOf("tried-dir", "tried-pbs")) quietly { api.delete("storage/$name") }
         rule.waitUntil(60_000) { rows("cluster/resources", "type" to "vm").none { it.long("vmid") == 320L } }
     }
@@ -99,6 +117,68 @@ class MoreActionsTest : Live() {
             check(rows("cluster/firewall/aliases").single { it.str("name") == "printer" }.str("cidr").startsWith("10.20.0.8"))
             row("printer", "Delete"); yes(); done()
             check(rows("cluster/firewall/aliases").none { it.str("name") == "printer" })
+        }
+        step("order, source port and log of rules") {
+            val path = "$at/firewall"
+            fun order() = rows("$path/rules").map { it.str("macro") }
+            for (macro in listOf("SSH", "Ping", "HTTP").reversed()) api().post("$path/rules", "type" to "in", "action" to "ACCEPT", "macro" to macro)
+            check(order() == listOf("SSH", "Ping", "HTTP")) { "${order()}" }
+            open { firewall(path, "Firewall") }
+            row("IN · ACCEPT · HTTP", "Move up"); done(); check(order() == listOf("SSH", "HTTP", "Ping")) { "up: ${order()}" }
+            row("IN · ACCEPT · SSH", "Move down"); done(); check(order() == listOf("HTTP", "SSH", "Ping")) { "down: ${order()}" }
+            add("Add a rule"); type("Protocol", "udp"); type("Source port", "53"); submit("Save")
+            check(rows("$path/rules").first().let { it.str("sport") == "53" && it.str("proto") == "udp" })
+            open { firewall(path, "Firewall") }; more("Log")
+            check(!rule.shows("Try again")) { "the log cannot be read" }
+            for (rule in rows("$path/rules").sortedByDescending { it.long("pos") }) api().delete("$path/rules/${rule.long("pos")}")
+        }
+        step("high availability rules") {
+            api().post("cluster/ha/resources", "sid" to "vm:320", "state" to "ignored")
+            fun now() = rows("cluster/ha/rules").single { it.str("rule") == "tried" }
+            open { ha() }; more("Rules"); add("Add"); sheet("Prefer nodes"); rule.loaded()
+            type("Name", "tried"); type("Guests", "vm:320"); type("Nodes", "pve1:2, pve2"); toggle("Nowhere else"); type("Comment", "close by"); submit("Save")
+            now().let { check(it.str("type") == "node-affinity" && it.bool("strict") && it.str("resources") == "vm:320" && "pve1:2" in it.str("nodes") && "pve2" in it.str("nodes")) { "$it" } }
+            check(rule.shows("only on pve1:2")) { "it is not told" }
+            rule.picture("m03-ha-rules")
+            row("tried", "Change"); rule.loaded(); toggle("Nowhere else"); type("Comment", ""); submit("Save")
+            now().let { check(!it.bool("strict") && "comment" !in it) { "$it" } }
+            row("tried", "Turn off"); done(); check(now().bool("disable"))
+            row("tried", "Turn on"); done(); check(!now().bool("disable"))
+            row("tried", "Delete"); yes(); done(); check(rows("cluster/ha/rules").none { it.str("rule") == "tried" })
+            api().delete("cluster/ha/resources/vm:320")
+        }
+        step("a backup job for a pool") {
+            api().post("pools", "poolid" to "tried")
+            fun job() = rows("cluster/backup").single { it.str("comment") == "tried" }
+            open { editBackupJob(null) }; pick("Storage", "local"); pick("Guests", "Those of a pool"); pick("Pool", "tried"); type("Comment", "tried"); toggle("On"); submit("Save")
+            check(job().let { it.str("pool") == "tried" && "vmid" !in it && !it.bool("all") }) { "${job()}" }
+            val old = job()
+            open { editBackupJob(old) }; type("Schedule", "22:30"); submit("Save")
+            check(job().let { it.str("pool") == "tried" && it.str("schedule") == "22:30" }) { "the pool was lost: ${job()}" }
+            val now = job()
+            open { editBackupJob(now) }; pick("Guests", "Chosen ones"); type("Their IDs", "320"); submit("Save")
+            check(job().let { "pool" !in it && it.str("vmid") == "320" }) { "${job()}" }
+            api().delete("cluster/backup/${job().str("id")}"); api().delete("pools", "poolid" to "tried")
+        }
+        step("only the guests that are shown") {
+            rule.runOnIdle { shell.nav.choose(Tab.GUESTS) }; rule.loaded()
+            rule.onNode(hasSetTextAction() and hasContentDescription("Search name, ID or tag")).performTextReplacement("cloudy"); rule.loaded()
+            rule.onNodeWithContentDescription("Actions for several").performClick(); rule.waitForIdle()
+            check(shell.menu?.title == "For the 1 guest shown") { "${shell.menu?.title}" }
+            val others = rows("cluster/resources", "type" to "vm").filter { it.long("vmid") != 320L }.associate { it.str("vmid") to rows("${it.str("node").let { n -> "nodes/$n" }}/${it.str("type")}/${it.str("vmid")}/snapshot").size }
+            sheet("Take a snapshot of each"); yes("tried"); done()
+            rule.waitUntil(120_000) { rows("$at/snapshot").any { it.str("name") == "tried" } && "lock" !in one("$at/config") }
+            check(others == rows("cluster/resources", "type" to "vm").filter { it.long("vmid") != 320L }.associate { it.str("vmid") to rows("nodes/${it.str("node")}/${it.str("type")}/${it.str("vmid")}/snapshot").size }) { "others were touched" }
+            rule.onNodeWithContentDescription("Actions for several").performClick(); sheet("Back up"); rule.loaded(); submit("Back up")
+            rule.waitUntil(180_000) { rows("cluster/tasks").any { it.str("type") == "vzdump" && it.str("id") == "320" && it.str("status") == "OK" } }
+            api().delete("$at/snapshot/tried"); rule.waitUntil(120_000) { rows("$at/snapshot").none { it.str("name") == "tried" } }
+            for (one in rows("nodes/pve1/storage/local/content", "content" to "backup", "vmid" to 320)) quietly { api().delete("nodes/pve1/storage/local/content/${part(one.str("volid"))}") }
+        }
+        step("emptied options go away") {
+            api().put("$at/config", "startup" to "order=2")
+            open { options(vm) }
+            rule.onAllNodes(hasText("Start order")).onFirst().performScrollTo().performClick(); yes(""); done()
+            check("startup" !in one("$at/config")) { "${one("$at/config")}" }
         }
         step("add storages") {
             open { storages() }; add("Add a storage")
