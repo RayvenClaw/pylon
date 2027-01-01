@@ -58,7 +58,7 @@ fun SetupPage() = Under("Settings") {
     }
     Card(title = "Servers", spacing = 4.dp) {
         settings.servers.forEach { server ->
-            NavRow(server.name, words("${server.host}:${server.port}", server.user), if (server.product == at.linuxio.pylon.api.Product.BACKUP) Icons.Backup else Icons.Server) {
+            NavRow(server.name, words("${server.host}:${server.port}", server.user), server.product.icon) {
                 shell.go("server/${server.id}") { ServerPage(server) }
             }
         }
@@ -84,7 +84,7 @@ fun SetupPage() = Under("Settings") {
             if (on && !canLock(context)) shell.say("Set up a screen lock on this phone first")
             else shell.app.store.change { it.copy(lock = on) }
         }
-        Toggle("Announce failures", settings.watch, hint = "About every 15 minutes: failed tasks, nodes that went offline, lost quorum, storages that fill up. A server that asks for a second factor can only be looked at with an API token.") { on ->
+        Toggle("Announce failures", settings.watch, hint = "About every 15 minutes: failed tasks, nodes that went offline, lost quorum, storages that fill up, and on Unraid a stopped array, disks with errors and its own warnings. A server that asks for a second factor can only be looked at with an API token.") { on ->
             if (on && Build.VERSION.SDK_INT >= 33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) else watch(on)
         }
         if (settings.watch) Toggle("Also servers that do not answer", settings.absent, hint = "After two tries in a row, and when they are back. Only useful if this phone reaches them from everywhere, e.g. over a VPN.") { on ->
@@ -118,10 +118,11 @@ fun AboutPage() = Under("About") {
     val context = LocalContext.current
     Card {
         Text("Pylon ${BuildConfig.VERSION_NAME}", style = Type.title)
-        Label("Manage Proxmox VE, its clusters, and Proxmox Backup Server.")
+        Label("Manage Proxmox VE, its clusters, Proxmox Backup Server, and Unraid.")
         Muted("© 2027 RayvenClaw")
         Muted("Free software under the GNU General Public License, version 3 only. You may share and change it under its terms. It comes without any warranty.")
         Muted("This app is not made or endorsed by Proxmox Server Solutions GmbH. Proxmox is their trademark, named here only to say what the app works with.")
+        Muted("Nor is it made or endorsed by Lime Technology, Inc. Unraid is their trademark, and named for the same reason.")
         Muted("It talks only to the servers you add. There is no account, no tracking and no other service.")
     }
     Card {

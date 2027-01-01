@@ -21,9 +21,12 @@ A build signed with your own key cannot be installed over a release, because And
 
 ```sh
 sh scripts/lab/lab.sh up && sh scripts/lab/lab.sh provision && sh scripts/lab/data.sh && sh scripts/lab/disks.sh && sh scripts/lab/agent.sh
+sh scripts/lab/unraid.sh up
 PYLON_LAB=1 sh scripts/gradle.sh :app:testDebugUnitTest -Pscreenshots=/src/app/build/shots
-sh scripts/lab/lab.sh down
+sh scripts/lab/lab.sh down; sh scripts/lab/unraid.sh down
 ```
+
+Unraid needs a USB stick and a licence, so it cannot be set up like that. `scripts/lab/unraid.sh` starts a stand-in instead: it has made-up content, but checks every question against the schema of the real API, in a new and an old version. `--tests '*.UnraidTest'` runs its test alone, which needs nothing else.
 
 | Test | What it does |
 |---|---|
@@ -32,6 +35,7 @@ sh scripts/lab/lab.sh down
 | `SwitchTest` | Changes between servers of both kinds, the dashboard, and finding a guest on any of them |
 | `DisksTest` | ZFS, LVM thin, NFS, SMB and replication, on disks that are files |
 | `InsideTest` | The guest agent in a small machine, devices and disks, and single files of a backup |
+| `UnraidTest` | Opens the pages of Unraid in a new and an old version, and does everything they offer. Runs against the stand-in |
 | `HandsTest` | What fingers do on the screen of a virtual machine. Needs no server |
 
 They run on the computer, with Robolectric. **Never point a test at a server that is in use:** they create and delete guests, users and storages.

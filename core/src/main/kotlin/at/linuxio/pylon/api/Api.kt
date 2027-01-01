@@ -16,16 +16,19 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.BufferedSink
 import okio.source
 
-/** Which of the two products answers. They speak alike, but not the same. */
+/** Which of the products answers. The two of Proxmox speak alike, but not the same; Unraid speaks GraphQL, see [ask]. */
 enum class Product(val port: Int, val cookie: String, val token: String, val separator: Char) {
     VE(8006, "PVEAuthCookie", "PVEAPIToken", '='),
     BACKUP(8007, "PBSAuthCookie", "PBSAPIToken", ':'),
+    /** It knows only keys, which have no name that is sent along: no cookie, and a header of their own. */
+    UNRAID(443, "", "", ' '),
 }
 
 /** Where a server or one node of a cluster listens. */
@@ -236,7 +239,7 @@ class Api(
 
     private fun sign(request: Request.Builder, write: Boolean) {
         when (val c = credentials) {
-            is Credentials.Token -> request.header("Authorization", "${product.token}=${c.id}${product.separator}${c.secret}")
+            is Credentials.Token -> if (product == Product.UNRAID) request.header("x-api-key", c.secret) else request.header("Authorization", "${product.token}=${c.id}${product.separator}${c.secret}")
             is Credentials.Password -> {
                 val t = ticket ?: throw SignInNeeded()
                 request.header("Cookie", "${product.cookie}=${URLEncoder.encode(t.value, "UTF-8")}")
@@ -258,13 +261,9 @@ class Api(
         else -> value.toString()
     }
 
-    /** Tries the addresses of a cluster one after the other, starting with the one that answered last. */
     private fun send(method: String, path: String, params: List<Pair<String, Any?>>, signed: Boolean): JsonElement {
         val inUrl = method == "GET" || method == "DELETE"
-        val first = address
-        val order = listOf(first) + (addresses - first)
-        var failure: IOException? = null
-        for (to in order) {
+        return deliver(write = method != "GET") { to ->
             val request = request(to, path, if (inUrl) params else emptyList())
             if (signed) sign(request, write = method != "GET")
             if (!inUrl) {
@@ -272,9 +271,29 @@ class Api(
                 for ((key, value) in params) if (value != null) body.add(key, word(value))
                 request.method(method, body.build())
             } else request.method(method, null)
+            request.build()
+        }.use(::read)
+    }
+
+    /** What is posted to Unraid's one address, and the answer as it came. [write] says that it changes something, which may take long. */
+    internal fun postJson(body: String, write: Boolean): Response = deliver(write, if (write) client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build() else client) { to ->
+        Request.Builder().url("${to.url}/graphql").header("Accept", "application/json").also { sign(it, write) }
+            .post(body.toRequestBody("application/json".toMediaType())).build()
+    }
+
+    /** Fields that this server does not know, because it is older or has them turned off. */
+    internal val lacks: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Tries the addresses of a cluster one after the other, starting with the one that answered last. */
+    private fun deliver(write: Boolean, client: OkHttpClient = this.client, request: (Address) -> Request): Response {
+        val first = address
+        val order = listOf(first) + (addresses - first)
+        var failure: IOException? = null
+        for (to in order) {
+            val asked = request(to)
             trust.forget()
             val response = try {
-                client.newCall(request.build()).execute()
+                client.newCall(asked).execute()
             } catch (e: IOException) {
                 // a name with several addresses reports the first failure, whichever it was: the certificate counts
                 val print = trust.refused
@@ -282,9 +301,9 @@ class Api(
                     failure = UnknownCertificate(to, print, e)
                     continue
                 }
-                if (failure == null) failure = IOException(if (e is SSLException) "No secure connection to ${to.host}: ${e.message}" else "${to.host} cannot be reached: ${e.message}", e)
+                if (failure == null) failure = IOException((if (e is SSLException) "No secure connection to ${to.host}: ${e.message}" else "${to.host} cannot be reached: ${e.message}") + hint(e), e)
                 // whether a write arrived is not known: it must not be said twice
-                if (method != "GET" && e !is java.net.ConnectException && e !is java.net.UnknownHostException && e !is java.net.NoRouteToHostException && e !is SSLException) throw failure
+                if (write && e !is java.net.ConnectException && e !is java.net.UnknownHostException && e !is java.net.NoRouteToHostException && e !is SSLException) throw failure
                 continue
             }
             if (response.code == 596 || response.code == 595) {
@@ -292,10 +311,14 @@ class Api(
                 response.use { throw ApiError(it.code, it.message.ifEmpty { "The node cannot be reached" }) }
             }
             address = to
-            return response.use(::read)
+            return response
         }
         throw failure ?: IOException("No address")
     }
+
+    /** Unraid listens without encryption until it is told otherwise, which looks as if nothing were there. */
+    private fun hint(e: IOException) = if (product == Product.UNRAID && (e is SSLException || e is java.net.ConnectException))
+        "\nIn Unraid, \"Use SSL/TLS\" under Settings → Management Access has to be Yes or Strict." else ""
 
     private fun read(response: Response): JsonElement {
         val text = response.body.string()

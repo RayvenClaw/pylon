@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import at.linuxio.pylon.api.Address
 import at.linuxio.pylon.api.Api
+import at.linuxio.pylon.api.ApiError
+import at.linuxio.pylon.api.FORBIDDEN
+import at.linuxio.pylon.api.ask
 import at.linuxio.pylon.api.CodeNeeded
 import at.linuxio.pylon.api.Credentials
 import at.linuxio.pylon.api.Product
@@ -34,7 +37,15 @@ import kotlinx.coroutines.withContext
 @Composable
 fun Welcome() = Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), Arrangement.Center) {
     val shell = shell
-    Empty(Icons.Server, "Pylon", "Manage Proxmox VE, its clusters, and Proxmox Backup Server.", "Add a server") { shell.go("server/new") { ServerPage(null) } }
+    Empty(Icons.Server, "Pylon", "Manage Proxmox VE, its clusters, Proxmox Backup Server, and Unraid.", "Add a server") { shell.go("server/new") { ServerPage(null) } }
+}
+
+/** Whether an Unraid server knows the key. One that may not even say who it is has been recognised all the same. */
+private fun known(api: Api) = try {
+    api.ask("{ me { id } }")
+} catch (e: ApiError) {
+    if (e.status != FORBIDDEN) throw e
+    null
 }
 
 /** Adds a server, or changes one. Nothing is kept before it has answered. */
@@ -55,19 +66,21 @@ fun ServerPage(old: Server?) {
     var busy by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val pins = rememberSaveable { mutableStateOf(old?.pins.orEmpty()) }
-    val token = kind == 1
+    val unraid = Product.entries[product] == Product.UNRAID
+    // Unraid has nothing but keys
+    val token = kind == 1 || unraid
 
     fun connect() {
         val which = Product.entries[product]
         val to = Address.parse(address, which.port)
-        val who = if (token) tokenId.trim() else user.trim().let { if ('@' in it) it else "$it@pam" }
+        val who = if (unraid) "" else if (token) tokenId.trim() else user.trim().let { if ('@' in it) it else "$it@pam" }
         val given = if (token) secret.trim() else password
-        val kept = old?.secret?.let(shell.app.vault::open).takeIf { old?.token == token && old.user == who }
+        val kept = old?.secret?.let(shell.app.vault::open).takeIf { old?.token == token && old.user == who && old.product == which }
         val with = given.ifEmpty { kept.orEmpty() }
         error = when {
-            to == null -> "This is not an address. Examples: pve.lan, 192.168.1.10, https://pve.lan:8006"
-            token && ('!' !in who || '@' !in who) -> "A token id looks like root@pam!phone"
-            with.isEmpty() -> if (token) "Enter the secret of the token" else "Enter the password"
+            to == null -> if (unraid) "This is not an address. Examples: tower.local, 192.168.1.10, https://tower.local:443" else "This is not an address. Examples: pve.lan, 192.168.1.10, https://pve.lan:8006"
+            token && !unraid && ('!' !in who || '@' !in who) -> "A token id looks like root@pam!phone"
+            with.isEmpty() -> if (unraid) "Enter the API key" else if (token) "Enter the secret of the token" else "Enter the password"
             else -> null
         }
         if (error != null || to == null) return
@@ -96,13 +109,13 @@ fun ServerPage(old: Server?) {
                     withContext(Dispatchers.IO) {
                         step()
                         // any answer that needs to be signed in: it shows that the secret is right
-                        api.get("version")
+                        if (unraid) known(api) else api.get("version")
                     }
                     save()
                 } catch (e: UnknownCertificate) {
                     shell.question = Question(
                         "Is this your server?",
-                        "${e.address.host} signs its own certificate. Compare the SHA-256 fingerprint with System → Certificates in its web interface:\n\n${e.fingerprint}",
+                        "${e.address.host} has a certificate that this phone does not know. ${which.compare}\n\n${e.fingerprint}",
                         "It matches",
                     ) {
                         pins.value = pins.value + e.fingerprint
@@ -128,11 +141,15 @@ fun ServerPage(old: Server?) {
         TopBar(if (old == null) "Add a server" else "Edit server", { shell.nav.back() })
         BusyLine(busy)
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 8.dp), Arrangement.spacedBy(14.dp)) {
-            Segments(listOf("Virtual Environment", "Backup Server"), product) { product = it }
-            Field(address, { address = it }, "Address", typed = Typed.CODE, placeholder = "pve.lan or 192.168.1.10", hint = "Of any node of a cluster. The port is ${Product.entries[product].port} if none is given.")
+            Segments(listOf("Proxmox VE", "Backup Server", "Unraid"), product) { product = it }
+            Field(address, { address = it }, "Address", typed = Typed.CODE, placeholder = if (unraid) "tower.local or 192.168.1.10" else "pve.lan or 192.168.1.10",
+                hint = if (unraid) "Always over HTTPS: \"Use SSL/TLS\" has to be Yes or Strict, under Settings → Management Access. The port is 443 if none is given." else "Of any node of a cluster. The port is ${Product.entries[product].port} if none is given.")
             Field(name, { name = it }, "Name", typed = Typed.NAME, placeholder = "Home")
-            Segments(listOf("Password", "API token"), kind) { kind = it }
-            if (token) {
+            if (!unraid) Segments(listOf("Password", "API token"), kind) { kind = it }
+            if (unraid) Field(
+                secret, { secret = it }, "API key", typed = Typed.SECRET, last = true, onDone = ::connect,
+                hint = if (old?.product == Product.UNRAID) "Leave empty to keep the one that is stored" else "Made under Settings → Management Access → API Keys. The role Viewer can only look, Admin can do everything. Needs Unraid 7.2, or the plugin Unraid Connect.",
+            ) else if (token) {
                 Field(tokenId, { tokenId = it }, "Token id", typed = Typed.CODE, placeholder = "root@pam!phone")
                 Field(secret, { secret = it }, "Secret", typed = Typed.SECRET, last = true, hint = if (old?.token == true) "Leave empty to keep the one that is stored" else "A token cannot open a node's shell, and has only the rights it was given.")
             } else {

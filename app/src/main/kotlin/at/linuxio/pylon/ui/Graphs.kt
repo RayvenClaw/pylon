@@ -15,6 +15,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import at.linuxio.pylon.api.Api
 import at.linuxio.pylon.api.child
+import at.linuxio.pylon.api.children
+import at.linuxio.pylon.api.metrics
+import at.linuxio.pylon.api.plugged
 import at.linuxio.pylon.api.list
 import at.linuxio.pylon.api.long
 import at.linuxio.pylon.api.num
@@ -42,7 +45,9 @@ class Source(
     val key: String,
     val now: ((Api) -> Map<String, Double?>)? = null,
     val counters: Set<String> = emptySet(),
-    val past: (api: Api, frame: String, peaks: Boolean) -> List<Sample>,
+    /** Whether the server writes down what was. If not, there is only what is measured while somebody looks. */
+    val keeps: Boolean = true,
+    val past: (api: Api, frame: String, peaks: Boolean) -> List<Sample> = { _, _, _ -> emptyList() },
 )
 
 class Graph(val title: String, val measure: Measure, val lines: List<Pair<String, String>>, val limit: Pair<String, String>? = null, val times: Double = 1.0) {
@@ -101,10 +106,10 @@ private fun measured(source: Source, frame: Int, peaks: Boolean = false): Loaded
 @Composable
 fun History(source: Source, graphs: List<Graph>, title: String = "History") {
     val shell = shell
-    var frame by rememberSaveable { mutableStateOf(if (source.now != null) 1 else 0) }
+    var frame by rememberSaveable { mutableStateOf(if (source.now != null && source.keeps) 1 else 0) }
     val loaded = measured(source, frame)
     Card(Modifier.padding(horizontal = Sizes.edge), title = title, spacing = 20.dp) {
-        Segments(if (source.now != null) listOf("Live") + frameNames else frameNames, frame) { frame = it }
+        if (source.keeps) Segments(if (source.now != null) listOf("Live") + frameNames else frameNames, frame) { frame = it }
         // tells readers of the screen that it loads; to see there is a word below
         if (loaded.busy && loaded.value == null) BusyLine(true)
         val all = loaded.value
@@ -127,7 +132,7 @@ fun GraphPage(source: Source, graph: Graph, start: Int) {
     Screen(graph.title, loaded) { all ->
         item {
             Card(Modifier.padding(horizontal = Sizes.edge), spacing = 16.dp) {
-                Segments(if (source.now != null) listOf("Live") + frameNames else frameNames, frame) { frame = it }
+                if (source.keeps) Segments(if (source.now != null) listOf("Live") + frameNames else frameNames, frame) { frame = it }
                 if (!live) Segments(listOf("Average", "Peaks"), peaks) { peaks = it }
                 Chart(if (live) "Now" else if (peaks == 1) "Highest in each step" else "Average of each step", all.map { it.time }, graph.series(all), graph.measure, graph.limit(all), tall = 260.dp)
             }
@@ -286,3 +291,21 @@ val backupGraphs = listOf(
 fun datastoreSource(store: String) = Source("datastore/$store", past = rrd("admin/datastore/$store", "rrd"))
 
 val datastoreGraphs = listOf(room, Graph("Transfer", Measure.RATE, "read_bytes" to "Read", "write_bytes" to "Written"), Graph("Operations in a second", Measure.NUMBER, "read_ios" to "Read", "write_ios" to "Written"))
+
+// Unraid keeps nothing of what was
+
+val unraidSource = Source(
+    "unraid", counters = setOf("netin", "netout"), keeps = false,
+    now = { api ->
+        val m = api.metrics()
+        val memory = m.child("memory")
+        val plugs = plugged(m.children("network"))
+        mapOf(
+            "cpu" to m.child("cpu").num("percentTotal")?.let { it / 100 },
+            "memused" to memory.num("total")?.minus(memory.num("available") ?: 0.0), "memtotal" to memory.num("total"),
+            "netin" to plugs.sumOf { it.num("bytesReceived") ?: 0.0 }.takeIf { plugs.isNotEmpty() }, "netout" to plugs.sumOf { it.num("bytesSent") ?: 0.0 }.takeIf { plugs.isNotEmpty() },
+        )
+    },
+)
+
+val unraidGraphs = listOf(Graph("Processor", Measure.PERCENT, "cpu" to "Used", times = 100.0), memory, network)

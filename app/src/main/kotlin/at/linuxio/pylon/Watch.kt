@@ -12,15 +12,33 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import at.linuxio.pylon.api.Api
+import at.linuxio.pylon.api.ApiError
+import at.linuxio.pylon.api.FAILED
+import at.linuxio.pylon.api.FORBIDDEN
 import at.linuxio.pylon.api.Product
+import at.linuxio.pylon.api.UNKNOWN
+import at.linuxio.pylon.api.array
+import at.linuxio.pylon.api.bare
 import at.linuxio.pylon.api.bool
 import at.linuxio.pylon.api.child
+import at.linuxio.pylon.api.children
+import at.linuxio.pylon.api.containers
+import at.linuxio.pylon.api.kilobytes
 import at.linuxio.pylon.api.list
 import at.linuxio.pylon.api.long
+import at.linuxio.pylon.api.machine
+import at.linuxio.pylon.api.machines
+import at.linuxio.pylon.api.metrics
 import at.linuxio.pylon.api.num
 import at.linuxio.pylon.api.obj
+import at.linuxio.pylon.api.opt
 import at.linuxio.pylon.api.str
+import at.linuxio.pylon.api.warnings
 import at.linuxio.pylon.data.Server
+import at.linuxio.pylon.ui.arrayTrouble
+import at.linuxio.pylon.ui.diskTrouble
+import at.linuxio.pylon.ui.disksOf
 import at.linuxio.pylon.ui.failed
 import at.linuxio.pylon.ui.plural
 import at.linuxio.pylon.ui.what
@@ -32,7 +50,7 @@ class Health(
     val line: String, val troubles: Map<String, String>, val reached: Boolean = true,
     /** null if the server did not say. */
     val sums: Sums? = null,
-    /** Its guests, as /cluster/resources names them. */
+    /** Its guests, as /cluster/resources names them; of Unraid its containers and machines. */
     val guests: List<JsonObject> = emptyList(),
     /** The nodes that answer. */
     val online: List<String> = emptyList(),
@@ -75,7 +93,8 @@ fun health(app: App, server: Server): Health = try {
     val api = app.hub.api(server.id)
     val troubles = LinkedHashMap<String, String>()
     val since = System.currentTimeMillis() / 1000 - 24 * 3600
-    if (server.product == Product.VE) {
+    if (server.product == Product.UNRAID) unraidHealth(api, app.store.settings.value.full)
+    else if (server.product == Product.VE) {
         val status = api.get("cluster/status").list
         val resources = api.get("cluster/resources").list
         if (status.any { it.str("type") == "cluster" && !it.bool("quorate") }) troubles["quorum"] = "The cluster has no quorum"
@@ -120,6 +139,55 @@ fun health(app: App, server: Server): Health = try {
     Health(if (e.status == 401) "Refuses the sign-in" else "Answers with an error: ${e.message?.lineSequence()?.first()}", emptyMap(), reached = false)
 } catch (e: Exception) {
     Health("Not reachable", emptyMap(), reached = false)
+}
+
+/** What cannot be told, because the key may not see it or the service is turned off, does not hide the rest. */
+fun <T : Any> may(ask: () -> T): T? = try {
+    ask()
+} catch (e: ApiError) {
+    if (e.status != FORBIDDEN && e.status != FAILED && e.status != UNKNOWN) throw e
+    null
+}
+
+fun unraidHealth(api: Api, full: Int): Health {
+    val array = may { api.array() }
+    val containers = may { api.containers() }
+    val machines = may { api.machines() }
+    val metrics = may { api.metrics() }
+    val warnings = may { api.warnings() }
+    if (array == null && containers == null && machines == null && metrics == null) return Health("The API key may not look at anything", emptyMap())
+    val threads = if (metrics == null) 0.0 else may { api.machine() }?.child("cpu")?.num("threads") ?: 0.0
+    val troubles = LinkedHashMap<String, String>()
+    val space = array?.child("capacity")?.child("kilobytes")
+    if (array != null) {
+        if (array.str("state") != "STARTED") troubles["array"] = arrayTrouble(array.str("state"))
+        for (disk in disksOf(array)) {
+            diskTrouble(disk)?.let { troubles["disk/${disk.str("name")}"] = "${disk.str("name")} $it" }
+            if (disk.long("numErrors") > 0) troubles["errors/${disk.str("name")}"] = "${disk.str("name")} has read errors"
+        }
+        if (array.child("parityCheckStatus").str("status") == "FAILED") troubles["parity"] = "The last parity check failed"
+        if (space != null && over(space.kilobytes("used"), space.kilobytes("total"), full)) troubles["full/array"] = "The array is ${space.long("used") * 100 / space.long("total")} % full"
+        array.children("caches").filter { over(it.long("fsUsed"), it.long("fsSize"), full) }.forEach { troubles["full/${it.str("name")}"] = "The pool ${it.str("name")} is ${it.long("fsUsed") * 100 / it.long("fsSize")} % full" }
+    }
+    warnings?.forEach { troubles["notice/${it.bare()}"] = it.opt("subject") ?: it.str("title") }
+    val pools = array?.children("caches").orEmpty()
+    val memory = metrics?.child("memory")
+    val guests = containers.orEmpty() + machines.orEmpty()
+    fun running(rows: List<JsonObject>) = rows.count { it.str("status") == "running" }
+    return Health(
+        listOfNotNull(
+            array?.let { if (it.str("state") == "STARTED") "Array started" else "Array not started" },
+            containers?.let { "${running(it)}/${plural(it.size, "container")}" }, machines?.let { "${running(it)}/${plural(it.size, "VM")}" },
+        ).joinToString(" · ").ifEmpty { "It answers" },
+        troubles,
+        sums = Sums(
+            cores = threads, busy = threads * (metrics?.child("cpu")?.num("percentTotal") ?: 0.0) / 100,
+            memory = memory?.long("total") ?: 0, memoryUsed = memory?.let { it.long("total") - it.long("available") } ?: 0,
+            storage = (space?.kilobytes("total") ?: 0) + pools.sumOf { it.kilobytes("fsSize") }, storageUsed = (space?.kilobytes("used") ?: 0) + pools.sumOf { it.kilobytes("fsUsed") },
+            nodes = 1, nodesUp = 1, guests = guests.size, guestsUp = running(guests),
+        ),
+        guests = guests,
+    )
 }
 
 /**

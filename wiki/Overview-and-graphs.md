@@ -2,9 +2,9 @@
 
 <img src="https://raw.githubusercontent.com/wiki/RayvenClaw/pylon/images/dashboard.png" width="240" alt="The dashboard">
 
-With more than one server, Pylon opens with the dashboard. It adds up all of them, Proxmox VE and Backup Servers:
+With more than one server, Pylon opens with the dashboard. It adds up all of them, Proxmox VE, Backup Servers and Unraid:
 
-* how many guests run and how many nodes are online,
+* how many guests run (containers and virtual machines, those of Unraid too) and how many nodes are online,
 * processor, memory, storage and the space for backups: what there is, what is used, what is free,
 * each server with its load and what is wrong with it. Tap it to go there,
 * the busiest guests, wherever they are,
@@ -24,9 +24,9 @@ The overview shows what runs, how busy everything is, which tasks run now, and w
 
 <img src="https://raw.githubusercontent.com/wiki/RayvenClaw/pylon/images/node-history.png" width="240" alt="Charts of a cluster"> <img src="https://raw.githubusercontent.com/wiki/RayvenClaw/pylon/images/graph.png" width="240" alt="One chart enlarged">
 
-Nodes, guests, storages, datastores and the whole cluster have a history. Choose the last hour, day, week, month or year.
+Nodes, guests, storages, datastores and the whole cluster have a history. Choose the last hour, day, week, month or year. [Unraid](Unraid) keeps none, so its charts are live only, and it is not in the past of the dashboard.
 
-* **Live**, for nodes, guests and the Backup Server, measures every two seconds while you look. It is not kept.
+* **Live**, for nodes, guests, the Backup Server and Unraid, measures every two seconds while you look. It is not kept.
 * **A finger on a chart** reads that moment.
 * **The dashed line** is what there is at most, such as the memory that is built in.
 * **The arrows** beside the title open one chart with more room: lowest, average and highest value, the numbers as a table, and *Peaks*.

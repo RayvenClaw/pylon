@@ -1,8 +1,18 @@
 ## It cannot reach the server
 
-* Does `https://address:8006` (Backup Server: `8007`) open in the phone's browser?
+* Does `https://address:8006` (Backup Server: `8007`, Unraid: `https://address`) open in the phone's browser?
 * Is the phone in the same network, or is the VPN on?
 * On Android 17 and newer, has the app the permission for the local network? *Android settings, Apps, Pylon, Permissions*.
+
+## Unraid: nothing answers, or it is no Unraid API
+
+* *Settings, Management Access, Use SSL/TLS* has to be *Yes* or *Strict*. With *No* there is no HTTPS, and the app uses nothing else.
+* The API is part of Unraid 7.2 and newer. Older versions need the plugin *Unraid Connect*.
+* After a start of the server it takes a while until the API runs.
+
+## Unraid: "The API key has no right to this"
+
+The key lacks a permission. Give it one under *Settings, Management Access, API Keys*, or the role *Admin*.
 
 ## It asks for the certificate again
 
@@ -34,4 +44,4 @@ Too few nodes are online to agree. Bring the others back first.
 
 ## Telling us
 
-Open an [issue](https://github.com/RayvenClaw/pylon/issues) with the version of Pylon (*Settings, About*) and of Proxmox, the phone, what you did and what the app said. Leave out addresses, tokens and names you do not want to publish.
+Open an [issue](https://github.com/RayvenClaw/pylon/issues) with the version of Pylon (*Settings, About*) and of Proxmox or Unraid, the phone, what you did and what the app said. Leave out addresses, tokens, keys and names you do not want to publish.

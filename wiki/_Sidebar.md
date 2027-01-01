@@ -13,6 +13,7 @@
 * [Nodes and storage](Nodes-and-storage)
 * [Cluster, firewall and users](Cluster-firewall-and-users)
 * [Backup Server](Backup-Server)
+* [Unraid](Unraid)
 * [Alerts and widget](Alerts-and-widget)
 * [Privacy and security](Privacy-and-security)
 

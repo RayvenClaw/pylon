@@ -5,9 +5,10 @@
 * tasks that failed, such as a backup,
 * nodes that went offline, and a lost quorum,
 * storages, datastores and root file systems that are fuller than the limit you choose,
-* guests in error under high availability.
+* guests in error under high availability,
+* on Unraid: an array that is not started, disks that are missing, disabled or have read errors, a failed parity check, pools that are too full, and its own unread warnings and alerts.
 
-Android decides when exactly, and waits longer when the phone rests. Do not rely on it alone for anything important; Proxmox can send mail itself (*Datacenter, Notifications*).
+Android decides when exactly, and waits longer when the phone rests. Do not rely on it alone for anything important; Proxmox can send mail itself (*Datacenter, Notifications*), and so can Unraid (*Settings, Notification Settings*).
 
 The phone must be able to reach the server at that time. In another network that needs a VPN that is always on.
 

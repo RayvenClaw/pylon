@@ -69,16 +69,17 @@ fun Dashboard() {
     val page = remember { Loaded<Unit>().apply { value = Unit } }
     page.busy = busy
     val known = servers.mapNotNull { server -> seen[server.id]?.let { server to it } }
-    fun guests() = if (servers.count { it.product == Product.VE } > 1) shell.go("everywhere") { AllGuests() } else shell.first(Product.VE, Tab.GUESTS)
-    Screen("Dashboard", page, main = true, actions = { if (servers.count { it.product == Product.VE } > 1) IconButton(Icons.Search, "Find a guest", onClick = ::guests) }) {
+    val hosts = servers.filter { it.product != Product.BACKUP }
+    fun guests() = if (hosts.size > 1) shell.go("everywhere") { AllGuests() } else shell.first(hosts) { if (it.product == Product.UNRAID) Tab.DOCKER else Tab.GUESTS }
+    Screen("Dashboard", page, main = true, actions = { if (hosts.size > 1) IconButton(Icons.Search, "Find a guest", onClick = ::guests) }) {
         val all = known.mapNotNull { it.second.sums }.fold(Sums(), Sums::plus)
-        val virtual = servers.any { it.product == Product.VE }
+        val virtual = hosts.isNotEmpty()
         val backup = servers.any { it.product == Product.BACKUP }
         item {
             Row(Modifier.padding(horizontal = Sizes.edge), Arrangement.spacedBy(10.dp)) {
                 if (virtual) Figure("${all.guestsUp}", "of ${plural(all.guests, "guest")} running", Modifier.weight(1f), strong = true) { guests() }
-                if (virtual) Figure("${all.nodesUp}/${all.nodes}", "nodes online", Modifier.weight(1f), bad = all.nodesUp < all.nodes) { shell.first(Product.VE, Tab.NODES) }
-                else Figure("${all.stores}", if (all.stores == 1) "datastore" else "datastores", Modifier.weight(1f), strong = true) { shell.first(Product.BACKUP, Tab.STORES) }
+                if (virtual) Figure("${all.nodesUp}/${all.nodes}", "nodes online", Modifier.weight(1f), bad = all.nodesUp < all.nodes) { shell.first(hosts) { if (it.product == Product.UNRAID) Tab.OVERVIEW else Tab.NODES } }
+                else Figure("${all.stores}", if (all.stores == 1) "datastore" else "datastores", Modifier.weight(1f), strong = true) { shell.first(servers) { Tab.STORES } }
             }
         }
         item {
@@ -93,10 +94,10 @@ fun Dashboard() {
         }
         item { Section("Servers") }
         items(servers.map { shell.glance(it, seen[it.id]) })
-        item { Busiest(known.flatMap { (server, health) -> health.running.map { server to it } }, many = servers.count { it.product == Product.VE } > 1) }
+        item { Busiest(known.filter { it.first.product == Product.VE }.flatMap { (server, health) -> health.running.map { server to it } }, many = servers.count { it.product == Product.VE } > 1) }
         // those that answer: which they are has to stay the same while the charts are looked at
-        val parts = known.filter { it.second.sums != null }.map { (server, health) -> Part(server, health.online, health.sums?.cores ?: 0.0) }
-        if (parts.isNotEmpty()) item { History(everything(shell, parts), clusterGraphs, "History of all") }
+        val parts = known.filter { it.second.sums != null && it.first.product != Product.UNRAID }.map { (server, health) -> Part(server, health.online, health.sums?.cores ?: 0.0) }
+        if (parts.isNotEmpty()) item { History(everything(shell, parts), clusterGraphs, if (servers.any { it.product == Product.UNRAID }) "History without Unraid" else "History of all") }
     }
 }
 
@@ -104,7 +105,7 @@ fun Dashboard() {
 @Composable
 fun AllGuests() {
     val shell = shell
-    val servers = shell.app.store.shown.servers.filter { it.product == Product.VE }
+    val servers = shell.app.store.shown.servers.filter { it.product != Product.BACKUP }
     val (seen, busy) = healths(servers)
     var search by rememberSaveable { mutableStateOf("") }
     var show by rememberSaveable { mutableStateOf(0) }
@@ -120,10 +121,10 @@ fun AllGuests() {
         val found = servers.flatMap { server ->
             seen[server.id]?.guests.orEmpty().filter { it.matches(search, show) }.map { row ->
                 // without what can be done with it: that would be asked of the server the app is on
-                val item = shell.guestItem(row)
+                val item = if (server.product == Product.UNRAID) shell.unraidItem(row) else shell.guestItem(row)
                 Item(item.title, item.hint, item.icon, item.tone, item.tag, group = server.name, open = {
                     if (shell.server?.id != server.id) shell.switchTo(server.id)
-                    shell.openGuest(guestOf(row))
+                    if (server.product == Product.UNRAID) shell.openUnraid(row) else shell.openGuest(guestOf(row))
                 })
             }
         }
@@ -136,14 +137,13 @@ fun AllGuests() {
 
 private fun room(used: Long, of: Long) = if (of > 0) "${usage(used, of)} · ${size((of - used).coerceAtLeast(0))} free" else "not known"
 
-/** The page of the server that it can only be about, or of a chosen one. */
-private fun Shell.first(product: Product, tab: Tab) {
-    val those = app.store.shown.servers.filter { it.product == product }
+/** The page of the one server that it can only be about, or of a chosen one of [those]. */
+private fun Shell.first(those: List<Server>, tab: (Server) -> Tab) {
     fun open(server: Server) {
         switchTo(server.id)
-        nav.choose(tab)
+        nav.choose(tab(server))
     }
-    if (those.size == 1) open(those.single()) else menu("Of which server?", those.map { Act(it.name, if (product == Product.BACKUP) Icons.Backup else Icons.Server) { open(it) } })
+    if (those.size == 1) open(those.single()) else menu("Of which server?", those.map { Act(it.name, it.product.icon) { open(it) } })
 }
 
 private fun Shell.glance(server: Server, health: Health?): Item {
@@ -153,7 +153,7 @@ private fun Shell.glance(server: Server, health: Health?): Item {
     val sums = health?.sums?.takeIf { it.cores > 0 }
     return Item(
         server.name, if (health == null) "Asking…" else health.line + sums?.let { "\nCPU ${percent(it.busy / it.cores)} · RAM ${usage(it.memoryUsed, it.memory)}" }.orEmpty() + told,
-        if (server.product == Product.BACKUP) Icons.Backup else Icons.Server,
+        server.product.icon,
         if (health == null) Tone.OFF else if (!health.reached) Tone.BAD else if (troubles.isNotEmpty()) Tone.WARN else if (health.sums == null) Tone.OFF else Tone.OK,
         open = { switchTo(server.id) },
     )

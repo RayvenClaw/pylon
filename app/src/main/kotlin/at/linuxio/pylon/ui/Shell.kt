@@ -27,7 +27,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab(val title: String) { DASHBOARD("Dashboard"), OVERVIEW("Overview"), GUESTS("Guests"), NODES("Nodes"), STORES("Datastores"), JOBS("Jobs"), TASKS("Tasks") }
+enum class Tab(val title: String) { DASHBOARD("Dashboard"), OVERVIEW("Overview"), GUESTS("Guests"), NODES("Nodes"), STORES("Datastores"), JOBS("Jobs"), TASKS("Tasks"),
+    DOCKER("Docker"), MACHINES("VMs"), ARRAY("Array"), NOTICES("Notices") }
+
+val Product.icon: ImageVector get() = when (this) {
+    Product.VE -> Icons.Server
+    Product.BACKUP -> Icons.Backup
+    Product.UNRAID -> Icons.Disk
+}
+
+/** Where the fingerprint of the certificate can be read, to compare it. */
+val Product.compare: String get() = when (this) {
+    Product.VE, Product.BACKUP -> "Compare its SHA-256 fingerprint with System → Certificates in its web interface:"
+    Product.UNRAID -> "Compare its SHA-256 fingerprint with what the browser shows of the certificate of its web interface, or what its terminal says to\nopenssl x509 -noout -fingerprint -sha256 -in /boot/config/ssl/certs/*_unraid_bundle.pem"
+}
 
 /** One page: [key] says which it is, [content] shows it. */
 class Page(val key: String, val tab: Tab? = null, val content: @Composable () -> Unit)
@@ -93,6 +106,7 @@ class Shell(val app: App) {
     /** The server the pages are about. */
     val api: Api get() = app.hub.api(server!!.id)
     val backup: Boolean get() = server?.product == Product.BACKUP
+    val unraid: Boolean get() = server?.product == Product.UNRAID
 
     fun go(page: Page) = nav.go(page)
     fun go(key: String, content: @Composable () -> Unit) = nav.go(Page(key, content = content))
@@ -205,7 +219,7 @@ class Shell(val app: App) {
             is UnknownCertificate -> question = Question(
                 "Is this your server?",
                 (if (server.pins.isEmpty()) "${e.address.host} has a certificate that this phone does not know."
-                else "${e.address.host} shows another certificate than before. That is so after it was renewed or a node was added; else somebody may be in between.") + " Compare its SHA-256 fingerprint with System → Certificates of that node:\n\n${e.fingerprint}",
+                else "${e.address.host} shows another certificate than before. That is so after it was renewed or a node was added; else somebody may be in between.") + " ${server.product.compare}\n\n${e.fingerprint}",
                 "It matches",
             ) {
                 app.store.change(server.id) { it.copy(pins = (it.pins + e.fingerprint).distinct()) }
